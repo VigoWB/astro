@@ -124,7 +124,7 @@ for (const sciezka of STRONY) {
 		if (sciezka === '/kontakt/') {
 			await expect(
 				page.locator('iframe[title="Atrapa Turnstile"]'),
-				'Na /kontakt/ nie ma ramki Turnstile (atrapa z tests/pomocnicze.ts dokłada ją do .cf-turnstile) — bez niej test nie sprawdzi frame-src'
+				'Na /kontakt/ nie ma ramki Turnstile (formularz renderuje widżet w #kontakt-turnstile, a atrapa z tests/pomocnicze.ts dokłada tam ramkę) — bez niej test nie sprawdzi frame-src'
 			).toHaveCount(1);
 		}
 		await sprawdzBrakNaruszen(page, sciezka);

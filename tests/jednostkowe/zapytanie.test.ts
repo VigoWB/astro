@@ -42,6 +42,50 @@ describe("oczyscOpis", () => {
 		expect(oczyscOpis("a b c")).toBe("a b c");
 	});
 
+	// Znaki niewidoczne (wąska lista z src/lib/zapytanie.ts): znikają, a nie zamieniają się na spację.
+	// Zapisane jako \u…, bo w kodzie źródłowym byłyby niewidoczne.
+	const ZNAKI_DO_USUNIECIA: [string, string][] = [
+		["\u200B", "spacja zerowej szerokości"],
+		["\u200E", "znacznik kierunku lewo-prawo (początek zakresu U+200E–U+200F)"],
+		["\u200F", "znacznik kierunku prawo-lewo (koniec zakresu)"],
+		["\u202A", "początek zakresu osadzania kierunku U+202A–U+202E"],
+		["\u202D", "nadpisanie kierunku lewo-prawo"],
+		["\u202E", "nadpisanie kierunku prawo-lewo (koniec zakresu)"],
+		["\u2060", "łącznik słów (początek zakresu U+2060–U+2064)"],
+		["\u2062", "niewidoczny iloczyn"],
+		["\u2064", "niewidoczny plus (koniec zakresu)"],
+		["\u2066", "izolacja kierunku (początek zakresu U+2066–U+2069)"],
+		["\u2069", "koniec izolacji kierunku (koniec zakresu)"],
+		["\u{E0000}", "początek zakresu znaków tagów U+E0000–U+E007F"],
+		["\u{E0041}", "znak tagu „A”"],
+		["\u{E007F}", "anulowanie znaków tagu (koniec zakresu)"],
+	];
+
+	test.each(ZNAKI_DO_USUNIECIA)("znak niewidoczny %j (%s) znika z początku, środka i końca opisu", (znak) => {
+		expect(oczyscOpis(`${znak}Złoty zegarek`)).toBe("Złoty zegarek");
+		expect(oczyscOpis(`Złoty${znak}zegarek`)).toBe("Złotyzegarek");
+		expect(oczyscOpis(`Złoty zegarek${znak}`)).toBe("Złoty zegarek");
+	});
+
+	test("znak niewidoczny znika bez śladu — nie zamienia się na spację", () => {
+		expect(oczyscOpis("Złoty\u200Bzegarek")).toBe("Złotyzegarek");
+		expect(oczyscOpis("a\u202Eb\u2066c")).toBe("abc");
+	});
+
+	test("znaki tagów znikają razem; z flagi Szkocji zostaje czarna flaga (taka flaga w opisie traci część znaków)", () => {
+		const tag = (litery: string) => Array.from(litery, (litera) => String.fromCodePoint(0xe0000 + litera.charCodeAt(0))).join("");
+		expect(oczyscOpis(`a${tag("ukryty")}b`)).toBe("ab");
+		expect(oczyscOpis(`\u{1F3F4}${tag("gbsct")}\u{E007F}`)).toBe("\u{1F3F4}");
+	});
+
+	test("ZWJ (emoji złożone), U+200C i miękki łącznik zostają — usuwamy wąską listę, a nie całe \\p{Cf}", () => {
+		const rodzina = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+		expect(oczyscOpis(rodzina)).toBe(rodzina);
+		expect(Array.from(oczyscOpis(rodzina))).toHaveLength(5);
+		expect(oczyscOpis("a\u200Cb")).toBe("a\u200Cb");
+		expect(oczyscOpis("kon\u00ADtakt")).toBe("kon\u00ADtakt");
+	});
+
 	test("samotna połówka znaku (np. ucięte emoji) nie zostaje w tekście — encodeURIComponent by na niej rzucił błąd", () => {
 		const wynik = oczyscOpis("a\uD83Db");
 		expect(wynik).toBe("a b");
@@ -74,13 +118,29 @@ describe("oczyscOpis", () => {
 		expect(oczyscOpis("a".repeat(199) + " bbb")).toBe("a".repeat(199));
 	});
 
+	test("limit liczy znaki po usunięciu niewidocznych, a nie przed nim", () => {
+		// 250 liter, między nimi niewidoczne znaki: po usunięciu zostaje dokładnie 200 liter.
+		expect(oczyscOpis("a\u200B".repeat(250))).toBe("a".repeat(200));
+		// 200 liter i 100 niewidocznych znaków: po usunięciu nic nie jest ucinane.
+		expect(oczyscOpis("a".repeat(200) + "\u200B".repeat(100))).toBe("a".repeat(200));
+		expect(oczyscOpis("\u200B".repeat(150) + "a".repeat(200))).toBe("a".repeat(200));
+	});
+
 	test("polskie znaki zostają, także przy limicie liczonym w znakach", () => {
 		expect(oczyscOpis("Zażółć gęślą jaźń — ŻÓŁĆ")).toBe("Zażółć gęślą jaźń — ŻÓŁĆ");
 		expect(oczyscOpis("ą".repeat(250))).toBe("ą".repeat(200));
 	});
 
 	test("oczyszczony tekst oczyszczony drugi raz się nie zmienia", () => {
-		for (const tekst of ["a\n b  \tc", "a".repeat(199) + " bbb", "a".repeat(199) + "👍👍", "  x  "]) {
+		for (const tekst of [
+			"a\n b  \tc",
+			"a".repeat(199) + " bbb",
+			"a".repeat(199) + "👍👍",
+			"  x  ",
+			"Złoty\u200Bzegarek \u202E\u2066 \u{E0041}x",
+			"👨\u200D👩\u200D👧\u00AD\u200C",
+			"a\u200B".repeat(250),
+		]) {
 			expect(oczyscOpis(oczyscOpis(tekst))).toBe(oczyscOpis(tekst));
 		}
 	});

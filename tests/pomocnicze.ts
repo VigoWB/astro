@@ -49,16 +49,35 @@ export const test = base.extend<{ atrapaAnalityki: void }>({
 export { expect };
 
 // Atrapa skryptu Cloudflare Turnstile: zamiast prawdziwego widżetu (wymaga sieci do Cloudflare,
-// a klucz produkcyjny nie działa na localhost) od razu wstawia do formularza token testowy.
-// Każde reset() — formularz woła je po każdej wysyłce — daje nowy token: atrapa-tokenu-1, -2…
-// Tak jak prawdziwy widżet, dokłada do kontenera ramkę z domeny Cloudflare (render() i start, czyli
-// samoczynne wyrenderowanie kontenerów .cf-turnstile — formularz sam render() nie woła), więc
-// Content-Security-Policy sprawdza też frame-src (tests/csp.spec.ts).
-const ATRAPA_TURNSTILE = `(() => {
+// a klucz produkcyjny nie działa na localhost). Prawdziwy skrypt ładuje się z render=explicit (Layout.astro)
+// i niczego sam nie renderuje — atrapa też nie: widżet renderuje skrypt formularza przez turnstile.render(),
+// a atrapa zwraca mu identyfikator 'atrapa-widzet-1'. Tak jak prawdziwa, dokłada do kontenera ramkę z domeny
+// Cloudflare (Content-Security-Policy sprawdza wtedy też frame-src — tests/csp.spec.ts) i ukryte pole
+// cf-turnstile-response. reset(identyfikator) odnawia token tylko z identyfikatorem z render() — reset z elementem
+// albo bez argumentu nic nie daje, tak jak w dokumentacji Cloudflare. Stan dla testów: window.atrapaTurnstile
+// (liczba wywołań render i lista argumentów reset).
+//
+// Tryby (podstawAtrapeTurnstile):
+//  - 'token'      — widżet od razu wydaje token (atrapa-tokenu-1; każdy poprawny reset daje kolejny: -2, -3…)
+//                   i woła opcje.callback(token),
+//  - 'bez-tokenu' — jest ramka, ale ani tokenu, ani callbacków (widżet czeka na kliknięcie klienta),
+//  - 'blad'       — jest ramka, tokenu nie ma, a chwilę po render() atrapa woła opcje['error-callback']('300030').
+export type TrybAtrapyTurnstile = 'token' | 'bez-tokenu' | 'blad';
+
+declare global {
+	interface Window {
+		atrapaTurnstile: { renderowania: number; resety: string[] };
+	}
+}
+
+const skryptAtrapyTurnstile = (tryb: TrybAtrapyTurnstile) => `(() => {
+	const tryb = ${JSON.stringify(tryb)};
+	const IDENTYFIKATOR = 'atrapa-widzet-1';
+	const stan = (window.atrapaTurnstile = { renderowania: 0, resety: [] });
 	let licznik = 0;
-	const kontenery = (cel) =>
-		(cel ? [typeof cel === 'string' ? document.querySelector(cel) : cel] : [...document.querySelectorAll('.cf-turnstile')]).filter(Boolean);
-	const wstawToken = (kontener) => {
+	let opcje = {};
+	let kontener = null;
+	const poleOdpowiedzi = () => {
 		let pole = kontener.querySelector('input[name="cf-turnstile-response"]');
 		if (!pole) {
 			pole = document.createElement('input');
@@ -66,36 +85,53 @@ const ATRAPA_TURNSTILE = `(() => {
 			pole.name = 'cf-turnstile-response';
 			kontener.append(pole);
 		}
-		pole.value = 'atrapa-tokenu-' + ++licznik;
+		return pole;
 	};
-	const wstawRamke = (kontener) => {
+	const wydajToken = () => {
+		const token = 'atrapa-tokenu-' + ++licznik;
+		poleOdpowiedzi().value = token;
+		if (opcje.callback) opcje.callback(token);
+	};
+	const wstawRamke = () => {
 		if (kontener.querySelector('iframe')) return;
 		const ramka = document.createElement('iframe');
 		ramka.title = 'Atrapa Turnstile';
 		ramka.src = 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/atrapa';
 		kontener.append(ramka);
 	};
-	const wyrenderuj = (kontener) => { wstawRamke(kontener); wstawToken(kontener); };
 	window.turnstile = {
-		render: (cel) => { kontenery(cel).forEach(wyrenderuj); return 'atrapa'; },
-		reset: (cel) => { setTimeout(() => kontenery(cel).forEach(wstawToken), 0); },
+		render: (cel, ustawienia) => {
+			const element = typeof cel === 'string' ? document.querySelector(cel) : cel;
+			if (!element) return undefined;
+			kontener = element;
+			opcje = ustawienia || {};
+			stan.renderowania++;
+			wstawRamke();
+			poleOdpowiedzi();
+			if (tryb === 'token') wydajToken();
+			if (tryb === 'blad') setTimeout(() => opcje['error-callback'] && opcje['error-callback']('300030'), 0);
+			return IDENTYFIKATOR;
+		},
+		reset: (identyfikator) => {
+			stan.resety.push(String(identyfikator));
+			if (identyfikator === IDENTYFIKATOR && tryb === 'token') setTimeout(wydajToken, 0);
+		},
 		getResponse: () => document.querySelector('input[name="cf-turnstile-response"]')?.value,
 		remove: () => {},
 	};
-	const start = () => kontenery().forEach(wyrenderuj);
-	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-	else start();
 })();`;
 
 /**
  * Podmienia skrypt Turnstile na atrapę (wywołać PRZED page.goto). Testy formularza sprawdzają
  * wtedy nasz kod, a nie dostęp do Cloudflare — przechodzą też bez sieci. Prawdziwy widżet
  * sprawdza osobny test w kontakt.spec.ts. Na stronach bez formularza ta funkcja niczego nie zmienia.
+ * Adres skryptu ma ?render=explicit, a wzorzec `turnstile/**` łapie go razem z parametrem.
  * Ramka z atrapy (https://challenges.cloudflare.com/cdn-cgi/…) dostaje pustą stronę.
+ * Tryb: patrz opis atrapy wyżej.
  */
-export async function podstawAtrapeTurnstile(page: Page) {
+export async function podstawAtrapeTurnstile(page: Page, tryb: TrybAtrapyTurnstile = 'token') {
 	await page.route('https://challenges.cloudflare.com/turnstile/**', (route) =>
-		route.fulfill({ contentType: 'text/javascript', body: ATRAPA_TURNSTILE })
+		route.fulfill({ contentType: 'text/javascript', body: skryptAtrapyTurnstile(tryb) })
 	);
 	await page.route('https://challenges.cloudflare.com/cdn-cgi/**', (route) =>
 		route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>atrapa</title>' })
@@ -140,6 +176,17 @@ export async function sprawdzIdFormspree(page: Page) {
 		await page.getByTestId('contact-form').getAttribute('data-formspree-id'),
 		'Build bez PUBLIC_FORMSPREE_ID — uruchom testy przez `npm test` (build testowy ustawia wartość testową)'
 	).toBeTruthy();
+}
+
+/**
+ * Adres e-mail z komunikatów formularza („napisz na …”): data-email formularza, czyli person.email z siteConfig.json.
+ * Pusty adres to błąd testu, a nie powód do pominięcia sprawdzenia — komunikat bez adresu to dokładnie ta usterka,
+ * którą te testy mają łapać.
+ */
+export async function adresMailowyFormularza(page: Page): Promise<string> {
+	const adres = await page.getByTestId('contact-form').getAttribute('data-email');
+	expect(adres, 'Pusty data-email — sprawdź person.email w src/data/siteConfig.json').toBeTruthy();
+	return adres as string;
 }
 
 /** Czeka na token Turnstile — chyba że build jest bez PUBLIC_TURNSTILE_SITE_KEY (formularz wtedy go nie wymaga). */

@@ -5,6 +5,12 @@
 export const STRONA_OFFLINE = '/offline.html';
 export const STRONA_404 = '/ta-strona-na-pewno-nie-istnieje';
 
+// Strona istniejąca tylko w buildzie testowym (dist-testy/): zapisuje ją scripts/build-testowy.mjs po buildzie Astro.
+// Testy offline (tests/offline.spec.ts) potrzebują strony, która jest, ale nie ma jej na liście POZOSTALE w public/sw.js.
+// Nigdy nie trafia do sw.js ani do STRONY (weszłaby do testów dostępności, CSP i sitemapy) — pilnuje tego
+// tests/jednostkowe/strony.test.ts.
+export const STRONA_POZA_PAMIECIA = '/poza-pamiecia/';
+
 /**
  * Wszystkie strony serwisu — jedna lista dla testów dostępności (a11y.spec.ts), CSP (csp.spec.ts),
  * oferty, sitemapy (sitemapa.spec.ts) i zgodności list w public/sw.js oraz lighthouserc.json

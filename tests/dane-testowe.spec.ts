@@ -13,10 +13,15 @@ interface ZdjecieTestowe {
 	opis: string;
 	kategorie: string[];
 	kluczPrzed: string | null;
+	wyroznione?: boolean;
 	paraSuwaka?: boolean;
+	exif?: Record<string, unknown> | null;
 }
 
 const dane = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galeria.json'), 'utf8')) as ZdjecieTestowe[];
+
+// Wartości pól EXIF zdjęcia (brak obiektu exif = brak danych).
+const wartosciExif = (zdjecie: ZdjecieTestowe) => Object.values(zdjecie.exif ?? {});
 
 test.describe('Dane testowe', () => {
 	test('galeria pokazuje zdjęcia z tests/dane/galeria.json, w tej samej kolejności', async ({ page }) => {
@@ -41,6 +46,28 @@ test.describe('Dane testowe', () => {
 		expect(dane[1].kluczPrzed, 'drugie zdjęcie z wersją „przed” (reset przełącznika po przejściu dalej)').toBeTruthy();
 		expect(dane.some((zdjecie) => !zdjecie.kluczPrzed), 'zdjęcie bez wersji „przed”').toBe(true);
 		expect(dane.filter((zdjecie) => zdjecie.paraSuwaka), 'dokładnie jedna para do suwaka').toHaveLength(1);
+		// „Wybrane prace” na stronie głównej: test w tests/galeria.spec.ts porównuje je z wyróżnionymi w danych.
+		expect(
+			dane.filter((zdjecie) => zdjecie.wyroznione).length,
+			'co najmniej 2 zdjęcia z `wyroznione` — przy jednym test „Wybrane prace” nie sprawdziłby kolejności'
+		).toBeGreaterThanOrEqual(2);
+		expect(
+			dane.some((zdjecie) => !zdjecie.wyroznione),
+			'co najmniej 1 zdjęcie bez `wyroznione` — inaczej test „Wybrane prace” nie odróżni wyróżnionych od pierwszych z brzegu'
+		).toBe(true);
+		expect(
+			dane.filter((zdjecie) => zdjecie.wyroznione && zdjecie.paraSuwaka).map((zdjecie) => zdjecie.opis),
+			'Para do suwaka jest też wyróżniona. Ten przypadek ma osobny błąd w kodzie (Roadmapa, punkt 12, R8), a dane testowe go celowo omijają — pozostaw parę do suwaka bez `wyroznione`'
+		).toEqual([]);
+		// Podpis z danych aparatu w podglądzie (tests/galeria.spec.ts): jedno zdjęcie z pełnym EXIF-em, jedno bez żadnego.
+		expect(
+			dane.some((zdjecie) => wartosciExif(zdjecie).length > 0 && wartosciExif(zdjecie).every((wartosc) => wartosc !== null)),
+			'zdjęcie z pełnym EXIF-em (wszystkie pola `exif` wypełnione) — podpis z danych aparatu w podglądzie'
+		).toBe(true);
+		expect(
+			dane.some((zdjecie) => wartosciExif(zdjecie).every((wartosc) => wartosc === null)),
+			'zdjęcie bez EXIF-u (wszystkie pola `exif` null) — przy nim podpis z danych aparatu ma być ukryty'
+		).toBe(true);
 		// Link „Zapytaj o podobny retusz” (tests/galeria.spec.ts): opisy ze znakami, które w adresie trzeba zakodować („&”, cudzysłów „ ”).
 		for (const opis of OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA) {
 			expect(dane.map((zdjecie) => zdjecie.opis), `zdjęcie z opisem „${opis}” (link „Zapytaj o podobny retusz” — kodowanie adresu)`).toContain(opis);

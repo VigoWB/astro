@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 // Lista stron leży w tests/strony.ts (bez importów, żeby czytał ją też Vitest) — tu tylko ją
 // przekazujemy dalej, więc spec-i dalej importują ją stąd. Nową podstronę dopisujesz w tests/strony.ts.
-export { STRONY, STRONA_OFFLINE, STRONA_404 } from './strony';
+export { STRONY, STRONA_OFFLINE, STRONA_404, STRONA_POZA_PAMIECIA } from './strony';
 
 // --- Statystyki Cloudflare (Web Analytics) ---
 // Build testowy ma token statystyk (scripts/build-testowy.mjs), więc każda strona z Layout.astro

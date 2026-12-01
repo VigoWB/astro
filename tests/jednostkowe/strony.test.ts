@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { STRONY_POZA_SITEMAPA } from "../../astro.config.mjs";
-import { STRONA_404, STRONA_OFFLINE, STRONY } from "../strony";
+import { STRONA_404, STRONA_OFFLINE, STRONA_POZA_PAMIECIA, STRONY } from "../strony";
 
 // Lista stron w tests/strony.ts jest wzorcem. Dwie inne listy pisane ręcznie muszą się z nią zgadzać:
 // - public/sw.js (POZOSTALE) — strony zapisywane do trybu offline,
@@ -38,21 +38,49 @@ describe("lista stron do pokazania", () => {
 	});
 });
 
-describe("public/sw.js", () => {
-	// Podstrony to wpisy z tablicy POZOSTALE kończące się na „/” (reszta to ikony, czcionki, manifest).
-	function podstronyZSw(): string[] {
-		const tekst = czytajPlik("public/sw.js");
-		const tablica = tekst.match(/const POZOSTALE = \[([\s\S]*?)\];/);
-		if (!tablica) {
-			throw new Error("Nie znalazłem tablicy `const POZOSTALE = [...]` w public/sw.js — czy ktoś ją przemianował? Popraw tests/jednostkowe/strony.test.ts.");
-		}
-		const wpisy = [...tablica[1].matchAll(/(['"])(.*?)\1/g)].map(([, , adres]) => adres);
-		return wpisy.filter((adres) => adres.endsWith("/"));
+// Podstrony w public/sw.js to wpisy z tablicy POZOSTALE kończące się na „/” (reszta to ikony, czcionki, manifest).
+function podstronyZSw(): string[] {
+	const tekst = czytajPlik("public/sw.js");
+	const tablica = tekst.match(/const POZOSTALE = \[([\s\S]*?)\];/);
+	if (!tablica) {
+		throw new Error("Nie znalazłem tablicy `const POZOSTALE = [...]` w public/sw.js — czy ktoś ją przemianował? Popraw tests/jednostkowe/strony.test.ts.");
 	}
+	const wpisy = [...tablica[1].matchAll(/(['"])(.*?)\1/g)].map(([, , adres]) => adres);
+	return wpisy.filter((adres) => adres.endsWith("/"));
+}
 
+describe("public/sw.js", () => {
 	test("podstrony z POZOSTALE to dokładnie strony do pokazania (ukryta strona w sw.js = błąd)", () => {
 		const { brakuje, nadmiarowe, komunikat } = roznica("public/sw.js (POZOSTALE)", podstronyZSw(), stronyDoPokazania);
 		expect({ brakuje, nadmiarowe }, komunikat).toEqual({ brakuje: [], nadmiarowe: [] });
+	});
+});
+
+// STRONA_POZA_PAMIECIA to strona tylko z buildu testowego (scripts/build-testowy.mjs): testy offline używają jej jako strony,
+// której nie ma w pamięci workera. Jeśli trafi do sw.js albo do STRONY, przestaje spełniać tę rolę (albo wchodzi do testów
+// dostępności, CSP i sitemapy, w których jej nie ma), a jeśli build testowy zapisuje inny adres, testy offline nie znajdą strony.
+describe("STRONA_POZA_PAMIECIA (strona tylko z buildu testowego)", () => {
+	test("nie jest na liście POZOSTALE w public/sw.js", () => {
+		expect(
+			podstronyZSw(),
+			`${STRONA_POZA_PAMIECIA} trafiła do public/sw.js (POZOSTALE) — testy offline straciłyby stronę spoza pamięci workera`
+		).not.toContain(STRONA_POZA_PAMIECIA);
+	});
+
+	test("nie jest w STRONY (tests/strony.ts)", () => {
+		expect(
+			STRONY,
+			`${STRONA_POZA_PAMIECIA} trafiła do STRONY — weszłaby do testów dostępności, CSP i sitemapy, a istnieje tylko w buildzie testowym`
+		).not.toContain(STRONA_POZA_PAMIECIA);
+	});
+
+	test("jest wpisana w scripts/build-testowy.mjs (ten sam adres co w tests/strony.ts)", () => {
+		// Katalog strony to adres bez ukośników na brzegach: "/poza-pamiecia/" → poza-pamiecia.
+		const katalog = STRONA_POZA_PAMIECIA.replace(/^\/|\/$/g, "");
+		expect(
+			czytajPlik("scripts/build-testowy.mjs"),
+			`scripts/build-testowy.mjs nie zapisuje strony „${katalog}” — STRONA_POZA_PAMIECIA (tests/strony.ts) i build testowy rozjechały się po zmianie nazwy, testy offline nie znajdą strony`
+		).toContain(`"${katalog}"`);
 	});
 });
 

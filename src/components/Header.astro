@@ -64,7 +64,7 @@ const currentPath = Astro.url.pathname;
 				<button
 					type="button"
 					id="przycisk-menu"
-					class="relative -mr-1.5 h-11 w-11 md:hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
+					class="relative -mr-1.5 h-11 w-11 md:hidden noscript:hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
 					aria-expanded="false"
 					aria-controls="menu-mobilne"
 					aria-label="Menu"
@@ -79,7 +79,8 @@ const currentPath = Astro.url.pathname;
 		<!-- Rozwijane menu mobilne. Leży w pasku, więc otwiera się tuż pod nim
 		     przy każdej wysokości paska (96 i 60 px). "md:hidden" zostaje na stałe
 		     w klasach — nawet gdyby JS nie zdążył zamknąć menu przy zmianie szerokości
-		     okna, na większym ekranie i tak się nie pokaże. -->
+		     okna, na większym ekranie i tak się nie pokaże. Hamburger ma noscript:hidden: bez JavaScriptu
+		     menu by się nie otworzyło, a nawigację na telefonie daje wtedy stopka (te same linki z nav.ts). -->
 		<div id="menu-mobilne" class="hidden md:hidden border-b border-line bg-paper">
 			<nav aria-label="Nawigacja mobilna">
 				<Container>

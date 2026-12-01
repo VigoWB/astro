@@ -82,6 +82,22 @@ test.describe('nagłówek na komputerze', () => {
 	});
 });
 
+// Bez JavaScriptu hamburger nic by nie otworzył, więc jest schowany (noscript:hidden w Header.astro);
+// na telefonie nawigację daje wtedy stopka z tymi samymi linkami.
+test.describe('nagłówek na telefonie bez JavaScriptu', () => {
+	test.use({ javaScriptEnabled: false });
+
+	test('hamburger jest schowany, a link „Galeria” w stopce widoczny', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto('/');
+
+		// toBeHidden przechodzi też dla elementu, którego nie ma — dlatego najpierw sprawdzamy, że jest w HTML-u.
+		await expect(page.locator('#przycisk-menu'), 'Hamburger ma być w HTML-u (schowany, nie usunięty)').toHaveCount(1);
+		await expect(page.locator('#przycisk-menu')).toBeHidden();
+		await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Galeria', exact: true })).toBeVisible();
+	});
+});
+
 // Przyklejony pasek u góry (telefon, tablet) nie może zasłaniać elementu, który dostaje fokus z klawiatury
 // (WCAG 2.4.11 „Focus Not Obscured”) — zwłaszcza przy Shift+Tab w górę strony, gdy przeglądarka dosuwa
 // element do górnej krawędzi okna.

@@ -60,6 +60,18 @@ async function kategorieKarty(page: Page, indeks: number): Promise<string[]> {
 	return JSON.parse((await widoczneKarty(page).nth(indeks).getAttribute('data-kategoria')) ?? '[]');
 }
 
+// Karty i miniatury w pełni widoczne: opacity 1, bez przesunięcia i rozmycia. Playwright liczy kartę z opacity 0
+// jako widoczną, więc przezroczystość sprawdzamy przez toHaveCSS, a nie przez toBeVisible.
+async function sprawdzKartyWidoczne(lista: Locator[]) {
+	for (const karta of lista) {
+		await expect(karta).toBeVisible();
+		await expect(karta).toHaveCSS('opacity', '1');
+		await expect(karta).toHaveCSS('translate', /^(none|0px( 0px)*)$/);
+		await expect(karta.locator('img')).toHaveCSS('opacity', '1');
+		await expect(karta.locator('img')).toHaveCSS('filter', 'none');
+	}
+}
+
 test.describe('Galeria', () => {
 	test.beforeEach(async ({ page }) => {
 		// goto czeka na zdarzenie "load" — skrypt galerii jest już wtedy uruchomiony.
@@ -289,6 +301,37 @@ test.describe('Galeria', () => {
 		// Sens testu: ostatnia karta jest poza ekranem — z animacją czekałaby na przewinięcie.
 		const pozaEkranem = await ostatnia.evaluate((el) => el.getBoundingClientRect().top > window.innerHeight);
 		expect(pozaEkranem, 'Wszystkie karty mieszczą się na ekranie 375×400 — dane testowe mają ich więcej, więc strona pokazuje za mało zdjęć').toBeTruthy();
+		await expect(ostatnia).toHaveCSS('opacity', '1');
+	});
+
+	test('z działającym skryptem karty pod ekranem dalej wjeżdżają, a te na ekranie widać od razu', async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: 'no-preference' });
+		await page.setViewportSize({ width: 375, height: 400 });
+		await page.reload();
+
+		const widoczne = widoczneKarty(page);
+		const ostatnia = widoczne.last();
+		const maKlaseWejscia = /(^|\s)opacity-0(\s|$)/;
+		// Sens testu: ostatnia karta jest poza ekranem — to ona ma czekać na przewinięcie.
+		const pozaEkranem = await ostatnia.evaluate((el) => el.getBoundingClientRect().top > window.innerHeight);
+		expect(pozaEkranem, 'Wszystkie karty mieszczą się na ekranie 375×400 — dane testowe mają ich więcej, więc strona pokazuje za mało zdjęć').toBeTruthy();
+		// Klasa i przezroczystość to też znak, że skrypt galerii już ruszył (bez niego karta byłaby widoczna).
+		await expect(ostatnia).toHaveClass(maKlaseWejscia);
+		await expect(ostatnia).toHaveCSS('opacity', '0');
+
+		// Karty, które są na ekranie, pokazują się od razu: bez klasy wejścia i w pełni widoczne.
+		const naEkranie = await widoczne.evaluateAll((el) =>
+			el.flatMap((karta, indeks) => (karta.getBoundingClientRect().top < window.innerHeight ? [indeks] : []))
+		);
+		expect(naEkranie.length, 'Żadna karta nie jest na ekranie 375×400 — strona nie pokazuje zdjęć na starcie').toBeGreaterThan(0);
+		for (const indeks of naEkranie) {
+			const karta = widoczne.nth(indeks);
+			await expect(karta, `Karta ${indeks + 1} jest na ekranie, a ma klasę wejścia`).not.toHaveClass(maKlaseWejscia);
+			await expect(karta).toHaveCSS('opacity', '1');
+		}
+
+		// Po przewinięciu karta spod ekranu wjeżdża i staje się w pełni widoczna.
+		await ostatnia.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 		await expect(ostatnia).toHaveCSS('opacity', '1');
 	});
 
@@ -845,24 +888,62 @@ test.describe('Galeria na stronie głównej', () => {
 	});
 });
 
-// Bez JavaScriptu galeria ma pokazać wszystkie zdjęcia (karty i miniatury startują przezroczyste, a część kart ukryta
-// do "Załaduj więcej" — bez skryptu nic by ich nie odkryło). Warianty noscript: w Karta.astro i Galeria.astro
-// to media query scripting: none, a nie <noscript><style> (blokuje je CSP).
+// Skrypt galerii (Galeria.astro) nie wczytał się, choć JavaScript jest włączony (offline na nieodwiedzonej stronie,
+// przerwane pobieranie, bloker): warianty noscript: (media query scripting: none) wtedy nie działają, więc treść
+// ma być widoczna już w HTML-ie. Klasy chowające na potrzeby animacji dokłada dopiero skrypt (przygotujWejscie),
+// więc bez niego karty i miniatury są w pełni widoczne. Wyjątek: karty spoza pierwszej porcji są schowane do
+// „Załaduj więcej”, którego nie da się kliknąć (kontener ma invisible).
+test.describe('Galeria, gdy skrypt galerii się nie wczyta', () => {
+	// Bez service workera, żeby page.route widział wszystkie zapytania (sw.js mógłby podać skrypt z pamięci podręcznej).
+	test.use({ serviceWorkers: 'block' });
+
+	// Blokuje plik skryptu galerii i zwraca licznik zablokowanych zapytań — test sprawdza, że blokada zadziałała.
+	async function zablokujSkryptGalerii(page: Page): Promise<() => number> {
+		let zablokowane = 0;
+		await page.route('**/_astro/Galeria*.js', async (route) => {
+			zablokowane++;
+			await route.abort();
+		});
+		return () => zablokowane;
+	}
+	const BRAK_BLOKADY = 'Nie zablokowano żadnego pliku — sprawdź nazwę skryptu galerii w dist-testy/_astro/';
+
+	test('/galeria/: widać pierwszą porcję zdjęć, bez przezroczystości i rozmycia, a „Załaduj więcej” jest niewidoczne', async ({ page }) => {
+		const ileZablokowano = await zablokujSkryptGalerii(page);
+		await page.goto('/galeria/');
+		expect(ileZablokowano(), BRAK_BLOKADY).toBeGreaterThan(0);
+
+		const porcja = await naStrone(page);
+		expect(await karty(page).count(), 'Dane testowe mają więcej zdjęć niż jedna porcja — pilnuje tego dane-testowe.spec.ts').toBeGreaterThan(porcja);
+		await expect(widoczneKarty(page)).toHaveCount(porcja);
+		await sprawdzKartyWidoczne(await widoczneKarty(page).all());
+
+		// toBeHidden przechodzi też dla elementu, którego w ogóle nie ma — dlatego najpierw sprawdzamy, że jest w HTML-u.
+		for (const testId of ['load-more-container', 'load-more-btn']) {
+			await expect(page.getByTestId(testId), `${testId} ma być w HTML-u (niewidoczny, nie usunięty)`).toHaveCount(1);
+			await expect(page.getByTestId(testId)).toBeHidden();
+		}
+	});
+
+	test('strona główna: karty „Wybrane prace” są widoczne', async ({ page }) => {
+		const ileZablokowano = await zablokujSkryptGalerii(page);
+		await page.goto('/');
+		expect(ileZablokowano(), BRAK_BLOKADY).toBeGreaterThan(0);
+
+		const ile = await karty(page).count();
+		expect(ile, 'Strona główna bez kart z galerii — dane testowe mają zdjęcia wyróżnione').toBeGreaterThan(0);
+		await expect(widoczneKarty(page)).toHaveCount(ile);
+		await sprawdzKartyWidoczne(await karty(page).all());
+	});
+});
+
+// Bez JavaScriptu galeria ma pokazać wszystkie zdjęcia: karty i miniatury są widoczne w HTML-u, a część kart ukryta
+// do "Załaduj więcej" — bez skryptu nic by ich nie odkryło, więc pokazuje je wariant noscript:block. Warianty noscript:
+// w Karta.astro i Galeria.astro to media query scripting: none, a nie <noscript><style> (blokuje je CSP).
 test.describe('Galeria bez JavaScriptu', () => {
 	test.use({ javaScriptEnabled: false });
 
 	const dane = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galeria.json'), 'utf8')) as unknown[];
-
-	// Karty i miniatury w pełni widoczne: opacity 1, bez przesunięcia i rozmycia.
-	async function sprawdzKartyWidoczne(page: Page) {
-		for (const karta of await karty(page).all()) {
-			await expect(karta).toBeVisible();
-			await expect(karta).toHaveCSS('opacity', '1');
-			await expect(karta).toHaveCSS('translate', /^(none|0px( 0px)*)$/);
-			await expect(karta.locator('img')).toHaveCSS('opacity', '1');
-			await expect(karta.locator('img')).toHaveCSS('filter', 'none');
-		}
-	}
 
 	test('/galeria/: widać wszystkie zdjęcia z danych, a filtry i "Załaduj więcej" są ukryte', async ({ page }) => {
 		await page.goto('/galeria/');
@@ -871,7 +952,7 @@ test.describe('Galeria bez JavaScriptu', () => {
 
 		await expect(karty(page)).toHaveCount(dane.length);
 		await expect(widoczneKarty(page)).toHaveCount(dane.length);
-		await sprawdzKartyWidoczne(page);
+		await sprawdzKartyWidoczne(await karty(page).all());
 		await expect(page.getByTestId('gallery-filters')).toBeHidden();
 		await expect(page.getByTestId('load-more-container')).toBeHidden();
 	});
@@ -881,7 +962,7 @@ test.describe('Galeria bez JavaScriptu', () => {
 		expect(await karty(page).count(), 'Strona główna bez kart z galerii — dane testowe mają zdjęcia wyróżnione').toBeGreaterThan(0);
 
 		await expect(widoczneKarty(page)).toHaveCount(await karty(page).count());
-		await sprawdzKartyWidoczne(page);
+		await sprawdzKartyWidoczne(await karty(page).all());
 		await expect(page.getByTestId('gallery-filters')).toBeHidden();
 		await expect(page.getByTestId('load-more-container')).toBeHidden();
 	});

@@ -21,7 +21,7 @@
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -194,3 +194,21 @@ if (!stronaMaStyle()) {
 	});
 	process.exit(wynik.status ?? 1);
 }
+
+// Strona spoza pamięci workera — tylko w dist-testy/. Testy offline (tests/offline.spec.ts) potrzebują strony, która
+// istnieje, ale nie ma jej w POZOSTALE w public/sw.js (wcześniej służyła do tego /oferta/, ale po pokazaniu cennika
+// trafi do sw.js). Adres jest w STRONA_POZA_PAMIECIA w tests/strony.ts; tests/jednostkowe/strony.test.ts pilnuje,
+// żeby obie nazwy się zgadzały i żeby strony nie było w sw.js ani w STRONY. Nie ma jej w sitemapie, bo sitemapę
+// robi Astro wcześniej, w build(). Zapis jest na samym końcu, bo ponowny build w nowym procesie (wyżej) dochodzi
+// do tego samego miejsca, a w Astro nie ma strony, która by ten plik nadpisała.
+const katalogStronyPozaPamiecia = path.join(KORZEN, KATALOG_WYJSCIOWY, "poza-pamiecia");
+mkdirSync(katalogStronyPozaPamiecia, { recursive: true });
+writeFileSync(
+	path.join(katalogStronyPozaPamiecia, "index.html"),
+	`<!doctype html>
+<html lang="pl">
+<head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Strona spoza pamięci (tylko testy)</title></head>
+<body><h1>Strona spoza pamięci</h1><p>Ta strona istnieje tylko w buildzie testowym (scripts/build-testowy.mjs). Testy offline używają jej jako strony, której nie ma na liście w public/sw.js.</p></body>
+</html>
+`
+);

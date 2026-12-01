@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
-import { test, expect, podstawAtrapeTurnstile } from './pomocnicze';
+import { test, expect, podstawAtrapeTurnstile, STRONA_POZA_PAMIECIA } from './pomocnicze';
 
 // Tryb offline (public/sw.js). Zwykłe "offline" Playwrighta (context.setOffline) nie odcina
 // zapytań, które wysyła sam service worker, więc sieć odcinamy (albo podmieniamy) przez context.route —
@@ -15,9 +17,10 @@ test('offline: odwiedzona strona działa bez sieci (także pod adresem z paramet
 	// Po przeładowaniu worker obsługuje stronę — odwiedzona teraz galeria zapisuje się razem ze stylami i skryptami.
 	await page.reload();
 	await page.goto('/galeria/');
-	// Strony /oferta/ nie ma na liście w sw.js, więc do pamięci trafia tylko przez tę wizytę z parametrem
-	// (tak przychodzą wejścia z Facebooka). Kopia ma się zapisać pod adresem bez części po "?".
-	await page.goto('/oferta/?fbclid=test-online');
+	// Strony testowej STRONA_POZA_PAMIECIA (jest tylko w dist-testy/, scripts/build-testowy.mjs) nie ma na liście w sw.js,
+	// więc do pamięci trafia tylko przez tę wizytę z parametrem (tak przychodzą wejścia z Facebooka).
+	// Kopia ma się zapisać pod adresem bez części po "?".
+	await page.goto(`${STRONA_POZA_PAMIECIA}?fbclid=test-online`);
 
 	await context.route('**/*', (route) => route.abort('internetdisconnected'));
 
@@ -26,8 +29,8 @@ test('offline: odwiedzona strona działa bez sieci (także pod adresem z paramet
 	await expect(page.getByRole('heading', { name: 'Retusz zdjęć produktowych · Poznań', level: 1 })).toBeVisible();
 
 	// Dowód, że kopia z wizyty z parametrem leży pod adresem bez "?".
-	await page.goto('/oferta/');
-	await expect(page.getByRole('heading', { name: 'Oferta', level: 1 })).toBeVisible();
+	await page.goto(STRONA_POZA_PAMIECIA);
+	await expect(page.getByRole('heading', { name: 'Strona spoza pamięci', level: 1 })).toBeVisible();
 
 	await page.goto('/galeria/');
 	await expect(page.getByRole('heading', { name: 'Galeria', level: 1 })).toBeVisible();
@@ -94,11 +97,15 @@ test('service worker: strony HTML najpierw z sieci — po deployu widać śwież
 	).toContainText('(świeża wersja)');
 });
 
-test('service worker: sieć milczy dłużej niż 4 s — worker pokazuje kopię z pamięci, zamiast czekać na sieć', async ({ page, context }) => {
+test('service worker: sieć milczy dłużej niż limit — worker pokazuje kopię z pamięci, zamiast czekać na sieć', async ({ page, context }) => {
 	test.setTimeout(60_000);
 	await uruchomPodWorkerem(page);
 
-	// Sieć zawiesza się na 15 s. Worker ma czekać na nią tylko LIMIT_SIECI_MS (4 s), potem oddać zapisaną kopię /faq/.
+	// Limit czekania na sieć czytamy z public/sw.js (LIMIT_SIECI_MS), żeby zmiana limitu nie wymagała zmiany testu.
+	const limitSieciMs = Number(readFileSync(join(process.cwd(), 'public', 'sw.js'), 'utf8').match(/const LIMIT_SIECI_MS = (\d+);/)?.[1]);
+	expect(limitSieciMs, 'Nie znalazłem `const LIMIT_SIECI_MS = <liczba>;` w public/sw.js — czy ktoś przemianował stałą? Popraw wyrażenie w tym teście').toBeGreaterThan(0);
+
+	// Sieć zawiesza się na 15 s. Worker ma czekać na nią tylko limit (LIMIT_SIECI_MS, dziś 4 s), potem oddać zapisaną kopię /faq/.
 	await context.route('**/faq/', async (route) => {
 		await odczekaj(context, 15_000);
 		await route.continue().catch(() => {});
@@ -106,27 +113,32 @@ test('service worker: sieć milczy dłużej niż 4 s — worker pokazuje kopię 
 
 	const start = Date.now();
 	await page.goto('/faq/');
-	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	// Ma być treść /faq/ z pamięci, a nie strona „Jesteś offline” (ona też ma nagłówek h1).
+	await expect(page.getByRole('heading', { level: 1, name: 'Najczęstsze pytania' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Jesteś offline' })).toHaveCount(0);
 	const czas = Date.now() - start;
 
-	// Progi z zapasem na wolne CI: dolny odróżnia „worker czekał na sieć” od „oddał kopię od razu”,
-	// górny — „oddał kopię po limicie” od „czekał, aż sieć odpowie po 15 s”.
-	expect(czas, `Strona pojawiła się po ${czas} ms — worker nie czekał na sieć (kopia z pamięci od razu zamiast najpierw sieć)`).toBeGreaterThanOrEqual(3500);
-	expect(czas, `Strona pojawiła się po ${czas} ms — worker czekał na zawieszoną sieć zamiast po limicie (LIMIT_SIECI_MS w sw.js) oddać kopię`).toBeLessThanOrEqual(9000);
+	// Progi liczone z limitu, z zapasem na wolne CI: dolny (limit − 500 ms) odróżnia „worker czekał na sieć” od „oddał kopię
+	// od razu”, górny (limit + 5000 ms) — „oddał kopię po limicie” od „czekał, aż sieć odpowie po 15 s”.
+	const dolnyProgMs = limitSieciMs - 500;
+	const gornyProgMs = limitSieciMs + 5000;
+	expect(czas, `Strona pojawiła się po ${czas} ms — worker nie czekał na sieć (kopia z pamięci od razu zamiast najpierw sieć)`).toBeGreaterThanOrEqual(dolnyProgMs);
+	expect(czas, `Strona pojawiła się po ${czas} ms — worker czekał na zawieszoną sieć zamiast po limicie (LIMIT_SIECI_MS w sw.js) oddać kopię`).toBeLessThanOrEqual(gornyProgMs);
 });
 
 test('service worker: sieć wolna, a strony nie ma w pamięci — czeka na sieć, zamiast pokazywać „Jesteś offline”', async ({ page, context }) => {
 	test.setTimeout(60_000);
 	await uruchomPodWorkerem(page);
 
-	// /oferta/ nie ma w sw.js (ukryty szkic), więc nie jest w pamięci — ten test nie może jej wcześniej odwiedzić.
-	await context.route('**/oferta/', async (route) => {
+	// STRONA_POZA_PAMIECIA (strona tylko z buildu testowego) nie ma w sw.js, więc nie jest w pamięci — ten test nie może
+	// jej wcześniej odwiedzić.
+	await context.route(`**${STRONA_POZA_PAMIECIA}`, async (route) => {
 		await odczekaj(context, 6_000);
 		await route.continue().catch(() => {});
 	});
 
-	await page.goto('/oferta/');
-	await expect(page.getByRole('heading', { level: 1, name: 'Oferta' })).toBeVisible();
+	await page.goto(STRONA_POZA_PAMIECIA);
+	await expect(page.getByRole('heading', { level: 1, name: 'Strona spoza pamięci' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Jesteś offline' })).toHaveCount(0);
 });
 

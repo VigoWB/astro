@@ -57,15 +57,18 @@ async function podstawFormspree(
 	const wyslane: Wyslane[] = [];
 	await page.route('**/formspree.io/**', async (route) => {
 		wyslane.push(zapiszWyslane(route));
+		// .catch(() => {}): strona mogła się już zamknąć (koniec testu), a wtedy abort i fulfill rzucają błąd, który nie jest usterką.
 		if (reakcja === 'brak-sieci') {
-			await route.abort('failed');
+			await route.abort('failed').catch(() => {});
 			return;
 		}
-		await route.fulfill({
-			status: reakcja.status,
-			contentType: reakcja.contentType ?? 'application/json',
-			body: typeof reakcja.body === 'string' ? reakcja.body : JSON.stringify(reakcja.body ?? {}),
-		});
+		await route
+			.fulfill({
+				status: reakcja.status,
+				contentType: reakcja.contentType ?? 'application/json',
+				body: typeof reakcja.body === 'string' ? reakcja.body : JSON.stringify(reakcja.body ?? {}),
+			})
+			.catch(() => {});
 	});
 	return wyslane;
 }
@@ -461,7 +464,7 @@ test.describe('Formularz kontaktowy: weryfikacja Turnstile', () => {
 
 	test('skrypt Turnstile zablokowany (np. blokadą reklam): komunikat z adresem, nic nie wychodzi', async ({ page }) => {
 		const wyslane = await podstawFormspree(page, { status: 200 });
-		await page.route('https://challenges.cloudflare.com/turnstile/**', (route) => route.abort());
+		await page.route('https://challenges.cloudflare.com/turnstile/**', (route) => route.abort().catch(() => {}));
 		await page.goto('/kontakt/');
 		await sprawdzIdFormspree(page);
 		await sprawdzTurnstileWlaczony(page);

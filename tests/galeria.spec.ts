@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import { formatujExif } from '../src/lib/exif.ts';
 import { odmienZdjecia } from '../src/lib/odmiana.ts';
+import { LIMIT_WYROZNIONYCH } from '../src/lib/stronaGlowna.ts';
 import { adresZapytania } from '../src/lib/zapytanie.ts';
 import { test, expect, poczekajNaZdjecie, pokazanyPlik, plikiWersji, podstawAtrapeTurnstile, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
 
@@ -12,7 +14,14 @@ import { test, expect, poczekajNaZdjecie, pokazanyPlik, plikiWersji, podstawAtra
 
 // Dane testowe, z których powstaje strona (tests/dane/galeria.json, patrz scripts/build-testowy.mjs). Oczekiwane liczby
 // w testach „Załaduj więcej” wynikają z nich, a nie ze strony: gdyby strona zgubiła zdjęcie, test by to zauważył.
-const daneTestowe = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galeria.json'), 'utf8')) as { kategorie: string[] }[];
+interface ZdjecieTestowe {
+	opis: string;
+	kategorie: string[];
+	wyroznione?: boolean;
+	paraSuwaka?: boolean;
+	exif?: Parameters<typeof formatujExif>[0];
+}
+const daneTestowe = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galeria.json'), 'utf8')) as ZdjecieTestowe[];
 const ileWDanychWKategorii = (kategoria: string) => daneTestowe.filter((zdjecie) => zdjecie.kategorie.includes(kategoria)).length;
 
 const karty = (page: Page) => page.getByTestId('gallery-item');
@@ -63,6 +72,8 @@ async function kategorieKarty(page: Page, indeks: number): Promise<string[]> {
 // Karty i miniatury w pełni widoczne: opacity 1, bez przesunięcia i rozmycia. Playwright liczy kartę z opacity 0
 // jako widoczną, więc przezroczystość sprawdzamy przez toHaveCSS, a nie przez toBeVisible.
 async function sprawdzKartyWidoczne(lista: Locator[]) {
+	// Pętla po pustej liście przechodzi bez sprawdzenia czegokolwiek, więc pusta lista to błąd testu.
+	expect(lista.length, 'Lista kart do sprawdzenia jest pusta — pętla niczego by nie sprawdziła (dane testowe mają zdjęcia, więc strona ich nie pokazuje)').toBeGreaterThan(0);
 	for (const karta of lista) {
 		await expect(karta).toBeVisible();
 		await expect(karta).toHaveCSS('opacity', '1');
@@ -262,9 +273,15 @@ test.describe('Galeria', () => {
 		const zaladujWiecej = page.getByTestId('load-more-btn');
 		await expect(zaladujWiecej, 'Przycisk "Załaduj więcej" się nie pokazał — dane testowe mają więcej zdjęć niż jedna porcja, więc zgubiła go strona').toBeVisible();
 
-		while (await zaladujWiecej.isVisible()) {
+		// Kliknięć jest tyle, ile porcji w danych (plus jedno zapasowe), a nie „do skutku” — przycisk, który nigdy nie znika, nie zawiesi testu.
+		const maksKlikniec = Math.ceil(daneTestowe.length / (await naStrone(page))) + 1;
+		for (let klikniec = 0; klikniec < maksKlikniec && (await zaladujWiecej.isVisible()); klikniec++) {
 			await zaladujWiecej.click();
 		}
+		await expect(
+			zaladujWiecej,
+			`Przycisk "Załaduj więcej" dalej jest widoczny po ${maksKlikniec} kliknięciach — dane testowe (${daneTestowe.length} zdjęć) mieszczą się w mniejszej liczbie porcji, więc strona nie chowa przycisku`
+		).toBeHidden();
 		const odstep = await odstepOdStopki(page);
 		expect(odstep, 'Brak widocznych kart — pomiaru odstępu nie da się zrobić').not.toBeNull();
 		expect(odstep!).toBeGreaterThanOrEqual(40);
@@ -285,7 +302,9 @@ test.describe('Galeria', () => {
 	});
 
 	test('karty i miniatury naprawdę się pokazują po przewinięciu (animacja wejścia i wczytanie)', async ({ page }) => {
-		for (const karta of await widoczneKarty(page).all()) {
+		const wszystkieWidoczne = await widoczneKarty(page).all();
+		expect(wszystkieWidoczne.length, 'Brak widocznych kart — pętla niczego by nie sprawdziła (dane testowe mają zdjęcia, więc strona ich nie pokazuje)').toBeGreaterThan(0);
+		for (const karta of wszystkieWidoczne) {
 			await karta.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 			await expect(karta).toHaveCSS('opacity', '1');
 			await expect(karta.locator('img')).toHaveCSS('opacity', '1');
@@ -685,6 +704,108 @@ test.describe('Galeria', () => {
 		);
 	});
 
+	// Dwuklik w kartę: pierwsze kliknięcie otwiera podgląd, a drugie trafia już w tło świeżo otwartego podglądu. Galeria.astro
+	// zamyka podgląd po kliknięciu w tło tylko przy e.detail < 2 — bez tego warunku dwuklik otwierałby i od razu zamykał.
+	// Zwykłe kliknięcie w tło (zamyka podgląd) sprawdza już test „zamyka się przyciskiem × i kliknięciem w tło” wyżej.
+	test('lightbox: dwuklik w kartę otwiera podgląd i go nie zamyka', async ({ page }) => {
+		// Okno komputera także w projekcie telefonu: dwuklik myszą to scenariusz komputera, a w oknie telefonu (393 px) zdjęcie
+		// w podglądzie przykrywa całą pierwszą kartę, więc drugie kliknięcie nigdy nie trafiłoby w tło.
+		await page.setViewportSize({ width: 1280, height: 720 });
+		const karta = karty(page).first();
+
+		// Drugie kliknięcie dwukliku trafia w to samo miejsce ekranu co pierwsze — ma więc trafić w tło podglądu, a nie w jego
+		// zdjęcie czy przycisk (wtedy test przechodziłby także bez warunku e.detail < 2). Środek karty zwykle wypada na zdjęciu
+		// podglądu, więc szukamy punktu karty, który po otwarciu podglądu jest jego tłem: otwieramy podgląd zwykłym kliknięciem,
+		// sprawdzamy kilka punktów karty (elementFromPoint) i zamykamy.
+		await karta.click();
+		await expect(lightbox(page)).toBeVisible();
+		const ramka = (await karta.boundingBox())!;
+		const punktNaTle = await page.evaluate((r) => {
+			const tlo = document.getElementById('lightbox');
+			for (const wspolrzednaY of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+				for (const wspolrzednaX of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+					if (document.elementFromPoint(r.x + r.width * wspolrzednaX, r.y + r.height * wspolrzednaY) === tlo) {
+						return { x: r.width * wspolrzednaX, y: r.height * wspolrzednaY };
+					}
+				}
+			}
+			return null;
+		}, ramka);
+		expect(punktNaTle, 'Żaden punkt pierwszej karty nie jest tłem otwartego podglądu (zdjęcie i przyciski przykrywają całą kartę) — test dwukliku nie ma gdzie kliknąć').not.toBeNull();
+		await page.keyboard.press('Escape');
+		await expect(lightbox(page)).toBeHidden();
+
+		// Zapis kliknięć: sprawdzamy, że drugie kliknięcie (detail 2) naprawdę trafiło w tło podglądu.
+		await page.evaluate(() => {
+			document.documentElement.dataset.klikniecia = '[]';
+			document.addEventListener(
+				'click',
+				(e) => {
+					const zapis = JSON.parse(document.documentElement.dataset.klikniecia ?? '[]') as { detail: number; wTle: boolean }[];
+					zapis.push({ detail: e.detail, wTle: e.target === document.getElementById('lightbox') });
+					document.documentElement.dataset.klikniecia = JSON.stringify(zapis);
+				},
+				true
+			);
+		});
+
+		await karta.dblclick({ position: punktNaTle! });
+
+		await expect(lightbox(page), 'Dwuklik w kartę zamknął podgląd — drugie kliknięcie (w tło podglądu) nie może go zamykać (e.detail < 2 w Galeria.astro)').toBeVisible();
+		const zapis = JSON.parse((await page.locator('html').getAttribute('data-klikniecia')) ?? '[]') as { detail: number; wTle: boolean }[];
+		expect(
+			zapis.some((klikniecie) => klikniecie.detail === 2 && klikniecie.wTle),
+			`Drugie kliknięcie dwukliku nie trafiło w tło podglądu (${JSON.stringify(zapis)}) — test nie sprawdza warunku e.detail < 2`
+		).toBe(true);
+	});
+
+	// Ogłoszenie dla czytnika ekranu: po każdej zmianie zdjęcia czytnik mówi „Zdjęcie 2 z N: opis” (aria-live), bo sam licznik
+	// i podpis nie są ogłaszane. Format jest w Galeria.astro (lightboxOgloszenie.textContent).
+	test('lightbox: ogłoszenie dla czytnika ekranu mówi „Zdjęcie X z N: opis” i zmienia się razem ze zdjęciem', async ({ page }) => {
+		const lista = widoczneKarty(page);
+		const ile = await lista.count();
+		expect(ile, 'Za mało widocznych zdjęć — dane testowe mają ich więcej, więc strona je gubi (sprawdź Galeria.astro)').toBeGreaterThanOrEqual(2);
+		const opisPierwszego = (await lista.nth(0).getAttribute('data-opis')) ?? '';
+		const opisDrugiego = (await lista.nth(1).getAttribute('data-opis')) ?? '';
+		expect(opisPierwszego, 'Pierwsze zdjęcie bez opisu — dane testowe go mają').not.toBe('');
+		expect(opisDrugiego, 'Drugie zdjęcie bez opisu — dane testowe go mają').not.toBe('');
+
+		const ogloszenie = page.locator('#lightbox-ogloszenie');
+		await expect(ogloszenie, 'Ogłoszenie dla czytnika ekranu bez aria-live="polite" — czytnik nie przeczyta zmiany zdjęcia').toHaveAttribute('aria-live', 'polite');
+
+		await lista.first().click();
+		await expect(ogloszenie).toHaveText(`Zdjęcie 1 z ${ile}: ${opisPierwszego}`);
+
+		await page.keyboard.press('ArrowRight');
+		await expect(ogloszenie).toHaveText(`Zdjęcie 2 z ${ile}: ${opisDrugiego}`);
+	});
+
+	// Podpis z danych aparatu (EXIF) w podglądzie: tekst składa formatujExif() (src/lib/exif.ts) z pola `exif` zdjęcia,
+	// a Karta.astro daje go w data-exif. Oczekiwany tekst liczymy z danych testowych tą samą funkcją, a nie wpisujemy
+	// na sztywno (dziś pierwsze zdjęcie daje „ISO 100 • f/11 • 50mm • 1/80s”). Zdjęcie bez EXIF-u (wszystkie pola null)
+	// nie ma podpisu: element zostaje w HTML-u, ale jest ukryty.
+	test('lightbox: podpis z danych aparatu (EXIF) jak w danych, a przy zdjęciu bez EXIF-u podpisu nie ma', async ({ page }) => {
+		const lista = widoczneKarty(page);
+		const ile = await lista.count();
+		const oczekiwany = formatujExif(daneTestowe[0].exif);
+		expect(oczekiwany, 'Pierwsze zdjęcie w danych testowych nie ma EXIF-u — dane testowe mają go mieć (pilnuje tego dane-testowe.spec.ts)').not.toBe('');
+		const indeksBezExif = daneTestowe.findIndex((zdjecie) => Object.values(zdjecie.exif ?? {}).every((wartosc) => wartosc === null));
+		expect(indeksBezExif, 'Dane testowe nie mają zdjęcia bez EXIF-u (wszystkie pola `exif` null) — pilnuje tego dane-testowe.spec.ts').toBeGreaterThan(0);
+		expect(indeksBezExif, 'Zdjęcie bez EXIF-u jest poza pierwszą porcją — test przechodzi tylko po widocznych zdjęciach').toBeLessThan(ile);
+
+		const exif = page.locator('#lightbox-exif');
+		await lista.first().click();
+		await expect(exif).toBeVisible();
+		await expect(exif).toHaveText(oczekiwany);
+
+		for (let i = 0; i < indeksBezExif; i++) await page.keyboard.press('ArrowRight');
+		await expect(page.getByTestId('lightbox-licznik')).toHaveText(`${indeksBezExif + 1} / ${ile}`);
+		// Sprawdzamy, że to na pewno zdjęcie bez EXIF-u z danych (a nie przypadkowe inne).
+		await expect(page.locator('#lightbox-opis')).toHaveText(daneTestowe[indeksBezExif].opis);
+		await expect(exif, 'Podpis z EXIF-em ma zostać w HTML-u (ukryty), a nie zniknąć z podglądu').toHaveCount(1);
+		await expect(exif, 'Zdjęcie bez EXIF-u ma ukryty podpis z danymi aparatu').toBeHidden();
+	});
+
 	test('karta: podpis pokazuje się też przy fokusie z klawiatury, na tle co najmniej cien/75', async ({ page }) => {
 		// Klawiatura: z ostatniego filtra jeden Tab na pierwszą kartę.
 		await page.getByTestId('gallery-filters').getByRole('button').last().focus();
@@ -845,9 +966,20 @@ test.describe('Galeria', () => {
 				await poczekajNaZdjecie(zdjecieLightboxa(page));
 				const opis = (await lista.nth(i).getAttribute('data-opis')) ?? '';
 
-				for (const selektor of elementy) {
+				// Które elementy mają być widoczne, wynika z atrybutów karty (a nie z tego, co akurat widać na stronie —
+				// wtedy element, który strona zgubiła, byłby po cichu pomijany): zdjęcie, link i licznik zawsze;
+				// opis, „Pokaż przed” i EXIF tylko wtedy, gdy karta ma opis (data-opis), wersję „przed” (data-przed) i EXIF (data-exif).
+				const widoczne = ['#lightbox-img', '#lightbox-zapytaj', '#lightbox-licznik'];
+				if (opis) widoczne.push('#lightbox-opis');
+				if (await lista.nth(i).getAttribute('data-przed')) widoczne.push('#lightbox-przelacznik');
+				if (await lista.nth(i).getAttribute('data-exif')) widoczne.push('#lightbox-exif');
+
+				for (const selektor of elementy.filter((selektor) => !widoczne.includes(selektor))) {
+					await expect(page.locator(selektor), `${selektor} ma być ukryty (karta nie ma tych danych) — zdjęcie ${i + 1}: ${opis}`).toBeHidden();
+				}
+				for (const selektor of widoczne) {
 					const element = page.locator(selektor);
-					if (!(await element.isVisible())) continue; // np. „Pokaż przed” przy zdjęciu bez „przed”
+					await expect(element, `${selektor} ma być widoczny (karta ma te dane) — zdjęcie ${i + 1}: ${opis}`).toBeVisible();
 					const ramka = await element.boundingBox();
 					expect(ramka, `${selektor}: brak ramki (zdjęcie ${i + 1}: ${opis})`).not.toBeNull();
 					const gdzie = `${selektor} (zdjęcie ${i + 1}: ${opis}, okno ${okno.szerokosc}×${okno.wysokosc}): ${JSON.stringify(ramka)}`;
@@ -868,6 +1000,24 @@ test.describe('Galeria', () => {
 
 // Strona główna: „Wybrane prace” to ta sama galeria i ten sam podgląd — link ma tam działać tak samo.
 test.describe('Galeria na stronie głównej', () => {
+	test('strona główna: „Wybrane prace” to zdjęcia wyróżnione w danych, w tej samej kolejności', async ({ page }) => {
+		// Oczekiwane opisy liczymy z danych testowych (nie wpisujemy ich na sztywno): zdjęcia z `wyroznione` i bez `paraSuwaka`
+		// (para do suwaka idzie na pierwszy ekran, a nie do „Wybranych prac”), najwyżej LIMIT_WYROZNIONYCH (src/lib/stronaGlowna.ts).
+		// Dziś to 4 zdjęcia. Gdyby strona wzięła pierwsze zdjęcia z brzegu zamiast wyróżnionych, opisy by się rozjechały —
+		// dlatego dane testowe mają też zdjęcia bez `wyroznione` (pilnuje tego dane-testowe.spec.ts).
+		const oczekiwaneOpisy = daneTestowe
+			.filter((zdjecie) => zdjecie.wyroznione && !zdjecie.paraSuwaka)
+			.slice(0, LIMIT_WYROZNIONYCH)
+			.map((zdjecie) => zdjecie.opis);
+		expect(oczekiwaneOpisy.length, 'Dane testowe nie mają zdjęć wyróżnionych (`wyroznione`) — pilnuje tego dane-testowe.spec.ts').toBeGreaterThan(0);
+
+		await page.goto('/');
+		const wybranePrace = page.getByRole('region', { name: 'Wybrane prace' }).getByTestId('gallery-item');
+		await expect(wybranePrace, 'Sekcja „Wybrane prace” ma inną liczbę kart niż zdjęć wyróżnionych w danych testowych').toHaveCount(oczekiwaneOpisy.length);
+		const opisy = await wybranePrace.evaluateAll((el) => el.map((karta) => karta.getAttribute('data-opis')));
+		expect(opisy, '„Wybrane prace” to nie zdjęcia wyróżnione w danych (albo w innej kolejności) — sprawdź wybierzWyroznione w src/lib/stronaGlowna.ts').toEqual(oczekiwaneOpisy);
+	});
+
 	test('lightbox „Wybranych prac”: link „Zapytaj o podobny retusz” z opisem zdjęcia prowadzi na /kontakt/', async ({ page }) => {
 		await podstawAtrapeTurnstile(page);
 		await page.goto('/');

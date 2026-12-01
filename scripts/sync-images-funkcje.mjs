@@ -39,6 +39,39 @@ export function kluczZnak(kluczR2) {
   return kluczR2.replace(/^zdjecia\//, 'znak/');
 }
 
+// Lista kluczy, które `--usun` kasuje z R2: oryginał i zaraz po nim jego kopia ze znakiem wodnym,
+// najpierw dla "po", potem dla "przed" (jeśli jest). Bucket jest publiczny, a klucze są jawne —
+// gdyby kopii "znak/…" zabrakło na tej liście, po usuniętej pracy zostałyby w nim zdjęcia.
+// Klucz spoza "zdjecia/" przerywa pracę w kluczZnak(), zanim cokolwiek zostanie skasowane.
+/**
+ * Klucze plików w R2 do skasowania dla jednego zdjęcia z bazy.
+ * @param {{ r2_klucz: string, r2_klucz_przed: string | null }} wiersz wiersz z tabeli zdjecia
+ * @returns {string[]} oryginał "po", jego kopia ze znakiem, potem to samo dla "przed" (jeśli jest)
+ */
+export function kluczeDoUsuniecia(wiersz) {
+  return [wiersz.r2_klucz, wiersz.r2_klucz_przed].filter(Boolean).flatMap((klucz) => [klucz, kluczZnak(klucz)]);
+}
+
+/**
+ * Uwagi do wypisania przed potwierdzeniem `--usun`: czy zdjęcie jest wyróżnione na stronie głównej
+ * ("Wybrane prace") albo jest parą do suwaka przed/po. Bez oznaczeń — pusta lista.
+ * @param {{ wyroznione: unknown, para_suwaka: unknown }} wiersz wiersz z tabeli zdjecia (0/1)
+ * @returns {string[]} linie do wypisania, każda osobno
+ */
+export function uwagiPrzedUsunieciem(wiersz) {
+  const uwagi = [];
+  if (Boolean(wiersz.wyroznione)) {
+    uwagi.push('   ⚠️  To zdjęcie jest w "Wybranych pracach" na stronie głównej — zniknie stamtąd.');
+  }
+  if (Boolean(wiersz.para_suwaka)) {
+    uwagi.push('   ⚠️  To zdjęcie jest parą do suwaka na stronie głównej — w jego miejscu pojawi się zdjęcie zastępcze.');
+  }
+  if (uwagi.length > 0) {
+    uwagi.push('   Po usunięciu wybierz inne: npm run sync-images -- --wyroznij (przed wysłaniem PR-a, żeby poszło razem).');
+  }
+  return uwagi;
+}
+
 // Możliwe nazwy pliku "przed" dla pliku "po". Działają dwa sposoby nazywania:
 // - obecny (od listopada 2026): "PRZED_" w miejscu "EDYCJA_", np.
 //   październik_26_EDYCJA_DSC7102.jpg → październik_26_PRZED_DSC7102.jpg;
@@ -145,6 +178,52 @@ export function podpowiedzDoBleduR2(status) {
     return ' — chwilowy kłopot po stronie Cloudflare R2. Odczekaj kilka minut i uruchom to samo polecenie jeszcze raz (to, co już zapisane, zostaje).';
   }
   return ' — wklej ten komunikat do czatu z Claude.';
+}
+
+// --- Komunikaty po --usun i --podmien ---
+
+// Pliki w R2 zmieniają się od razu, a galeria.json na main dopiero po scaleniu PR-a ze zdjęciami.
+// W tym czasie prawdziwy build z main (CI innych PR-ów, cron, ponowne wdrożenie) po --usun pada
+// na brakującym pliku, a po --podmien bierze nową treść ze starymi wymiarami i danymi z aparatu.
+/**
+ * Ostrzeżenie na końcu `--usun` i `--podmien`, gdy galeria.json naprawdę się zmienił: ten PR trzeba
+ * scalić od razu. Dla pozostałych trybów (zwykłe dodawanie, `--uzupelnij`, `--wyroznij`) albo gdy
+ * plik bez zmian — pusta lista.
+ * @param {string | null} opcja opcja uruchomienia (np. "--usun") albo null przy zwykłym dodawaniu
+ * @param {boolean} zmienionoJson czy galeria.json zmienił się w tym uruchomieniu
+ * @returns {string[]} linie do wypisania, każda osobno
+ */
+export function ostrzezenieOScaleniu(opcja, zmienionoJson) {
+  if (!zmienionoJson || (opcja !== '--usun' && opcja !== '--podmien')) return [];
+  return [
+    '⚠️  Zdjęcia w R2 już się zmieniły, a strona na main dalej korzysta ze starego galeria.json.',
+    '   Wyślij ten plik jako PR od razu i scal go, zanim scalisz cokolwiek innego (także PR-y Dependabota).',
+    opcja === '--usun'
+      ? '   Do tego czasu build strony i CI innych PR-ów padną — usuniętego zdjęcia nie ma już w R2.'
+      : '   Do tego czasu nowe wdrożenie może pokazać podmienione zdjęcie ze starymi wymiarami i danymi z aparatu.',
+  ];
+}
+
+// Rada „uruchom jeszcze raz” ma sens tylko wtedy, gdy przyczyna jest po stronie R2, internetu albo zapisu
+// pliku (BladGlobalny w sync-images.mjs) — PUT do R2 można powtórzyć. Błąd pliku (czyszczenie, piksele,
+// EXIF, wymiary) wystąpi przy ponownym uruchomieniu znowu, więc trzeba najpierw usunąć jego przyczynę.
+/**
+ * Rada po przerwanej `--podmien` (baza i galeria.json bez zmian).
+ * @param {string} plik nazwa zdjęcia podana po `--podmien`
+ * @param {boolean} bladGlobalny czy błąd dotyczy R2, internetu albo zapisu pliku (powtórzenie może pomóc)
+ * @returns {string} jedna linia (błąd globalny) albo dwie połączone "\n" (błąd pliku)
+ */
+export function radaPoPrzerwanejPodmianie(plik, bladGlobalny) {
+  if (bladGlobalny) {
+    return (
+      '   Podmiana nie skończyła się — baza i galeria.json są bez zmian. ' +
+      `Uruchom to samo polecenie jeszcze raz: npm run sync-images -- --podmien ${plik}`
+    );
+  }
+  return (
+    '   Podmiana nie skończyła się — baza i galeria.json są bez zmian. Samo ponowne uruchomienie da ten sam błąd:\n' +
+    `   najpierw zrób to, co radzi komunikat wyżej, potem uruchom: npm run sync-images -- --podmien ${plik}`
+  );
 }
 
 // Pliki "przed", których skrypt nie sparuje z żadnym "po" — np. "po" ma dopisek "-Edytuj",

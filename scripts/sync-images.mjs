@@ -33,6 +33,8 @@
  *   npm run sync-images -- --podmien <plik>   — podmienia "po" i/lub "przed" dla zdjęcia JUŻ w bazie
  *                                                (np. dorzucenie "przed" do zdjęcia dodanego bez niego)
  *   npm run sync-images -- --usun <plik>      — TRWALE usuwa zdjęcie z R2, z bazy i z galeria.json
+ *                                                Po obu tych trybach pliki w R2 zmieniają się od razu, a galeria.json na main dopiero
+ *                                                po scaleniu PR-a — taki PR scal od razu, zanim scalisz cokolwiek innego.
  *
  * Ctrl+C przy pytaniu kończy od razu. W trakcie wgrywania skrypt najpierw dokańcza
  * bieżące zdjęcie (żeby nie zostało w połowie), a drugie Ctrl+C przerywa natychmiast.
@@ -48,7 +50,10 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import readline from 'node:readline';
 import {
-  kluczZnak,
+  kluczeDoUsuniecia,
+  uwagiPrzedUsunieciem,
+  ostrzezenieOScaleniu,
+  radaPoPrzerwanejPodmianie,
   wybierzPlikPrzed,
   czyJpg,
   wybierzZdjecia,
@@ -854,10 +859,11 @@ async function usunZdjecie(db, nazwaPliku) {
     return;
   }
 
-  const kluczeDoUsuniecia = [wiersz.r2_klucz, wiersz.r2_klucz_przed].filter(Boolean).flatMap((k) => [k, kluczZnak(k)]);
+  const klucze = kluczeDoUsuniecia(wiersz);
 
   console.log(`🗑️  Do usunięcia: ${wiersz.nazwa_pliku}${wiersz.opis ? ` — ${wiersz.opis}` : ''}`);
-  console.log(`   Z R2 zniknie: ${kluczeDoUsuniecia.join(', ')}`);
+  console.log(`   Z R2 zniknie: ${klucze.join(', ')}`);
+  for (const uwaga of uwagiPrzedUsunieciem(wiersz)) console.log(uwaga);
   console.log('   To działanie jest NIEODWRACALNE.');
   pobierzKlienta(); // klucze R2 sprawdzone, zanim zapytamy o potwierdzenie
   const potwierdzenie = await zapytaj(`   Wpisz dokładnie "${wiersz.nazwa_pliku}", żeby potwierdzić: `);
@@ -871,7 +877,7 @@ async function usunZdjecie(db, nazwaPliku) {
   // na już nieistniejącym kluczu w R2 i tak kończy się sukcesem (patrz usunZR2).
   console.log('   🗑️  Usuwanie z R2 (oryginały + wersje ze znakiem)...');
   try {
-    for (const klucz of kluczeDoUsuniecia) {
+    for (const klucz of klucze) {
       await usunZR2(klucz);
     }
   } catch (err) {
@@ -1074,6 +1080,11 @@ async function main() {
         ? `📄 Zapisano ${JSON_PATH} (zdjęć w galerii: ${ile}). Pamiętaj o commicie tego pliku.`
         : `📄 ${JSON_PATH} bez zmian.`
     );
+    const ostrzezenie = ostrzezenieOScaleniu(opcje.opcja, zmienionoJson);
+    if (ostrzezenie.length > 0) {
+      console.log('');
+      for (const linia of ostrzezenie) console.log(linia);
+    }
   } finally {
     db.close();
     rl.removeAllListeners('close'); // zamykamy sami — to nie jest przerwanie
@@ -1084,13 +1095,12 @@ async function main() {
 main().catch((err) => {
   console.error('❌ Błąd krytyczny:', err.message);
   // Baza i galeria.json zmieniają się w podmienPlik() dopiero po wgraniu WSZYSTKICH plików do R2
-  // (UPDATE po wgrajDoR2), a PUT do R2 można bezpiecznie powtórzyć — więc przerwaną podmianę
-  // wystarczy uruchomić jeszcze raz. Gdyby JSON jednak się zmienił (zmienionoJson), tego zdania nie piszemy.
+  // (UPDATE po wgrajDoR2). Błąd R2, internetu albo zapisu pliku (BladGlobalny) — wystarczy uruchomić
+  // jeszcze raz, bo PUT do R2 można powtórzyć. Błąd pliku (czyszczenie, piksele, EXIF, wymiary)
+  // wystąpi znowu — najpierw trzeba usunąć przyczynę. Gdyby JSON jednak się zmienił (zmienionoJson),
+  // tej rady nie piszemy.
   if (opcjeUruchomienia?.opcja === '--podmien' && !zmienionoJson) {
-    console.error(
-      '   Podmiana nie skończyła się — baza i galeria.json są bez zmian. ' +
-      `Uruchom to samo polecenie jeszcze raz: npm run sync-images -- --podmien ${opcjeUruchomienia.plik}`
-    );
+    console.error(radaPoPrzerwanejPodmianie(opcjeUruchomienia.plik, err instanceof BladGlobalny));
   }
   if (zmienionoJson) {
     console.error(`   Zmiany sprzed błędu są zapisane w ${JSON_PATH} — pamiętaj o commicie.`);

@@ -1,8 +1,13 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './pomocnicze';
+import { navLinks } from '../src/data/nav.ts';
+import { test, expect, STRONA_404 } from './pomocnicze';
 
 // Nagłówek ma dwa układy (Header.astro): na telefonie i tablecie pasek u góry, który
 // zwija się przy przewijaniu (96 → 60 px), a na komputerze (od 1024 px) pasek boczny.
+
+// Klasa `hidden` na menu mobilnym i na przyciemnionym tle. Wyrażenie z granicami (początek/spacja) jest celowe:
+// oba elementy mają na stałe też klasę `md:hidden`, więc samo /hidden/ pasowałoby zawsze — także do otwartego menu.
+const MA_KLASE_HIDDEN = /(^|\s)hidden(\s|$)/;
 
 const wysokoscPaska = (page: Page) =>
 	page.locator('#pasek-naglowka').evaluate((el) => el.getBoundingClientRect().height);
@@ -61,6 +66,57 @@ test.describe('nagłówek na telefonie', () => {
 		await expect(menu).toBeHidden();
 		await expect(tlo).toBeHidden();
 		await expect(przycisk).toHaveAttribute('aria-expanded', 'false');
+	});
+
+	test('poszerzenie okna do szerokości komputera zamyka otwarte menu', async ({ page }) => {
+		// Po poszerzeniu okna hamburger jest schowany (md:hidden), a getByRole pomija schowane elementy — stąd #przycisk-menu.
+		const przycisk = page.locator('#przycisk-menu');
+		const menu = page.locator('#menu-mobilne');
+		const tlo = page.locator('#tlo-menu');
+
+		await przycisk.click();
+		await expect(przycisk).toHaveAttribute('aria-expanded', 'true');
+		await expect(menu).toBeVisible();
+		await expect(tlo).toBeVisible();
+
+		// Od 768 px (breakpoint `(min-width: 48rem)` w Header.astro) hamburger znika. Menu musi się wtedy zamknąć samo —
+		// inaczej po powrocie do wąskiego okna (np. obrót tabletu) byłoby od razu otwarte.
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await expect(przycisk).toHaveAttribute('aria-expanded', 'false');
+		await expect(menu).toHaveClass(MA_KLASE_HIDDEN);
+		await expect(tlo).toHaveClass(MA_KLASE_HIDDEN);
+	});
+
+	test('kliknięcie linku w menu zamyka je (żeby po powrocie przyciskiem „wstecz” nie było otwarte)', async ({ page }) => {
+		const przycisk = page.getByRole('button', { name: 'Menu', exact: true });
+		const menu = page.locator('#menu-mobilne');
+		const tlo = page.locator('#tlo-menu');
+		const adresPrzedKliknieciem = page.url();
+
+		// Kliknięcie linku normalnie przenosi na inną stronę, a nowa strona ma menu zamknięte zawsze — samo przejście
+		// niczego by więc nie sprawdziło. Dlatego na dokumencie dokładamy nasłuchiwanie `click` w fazie przechwytywania
+		// (capture), które dla linków menu mobilnego woła preventDefault(): nawigacja się nie odbywa, a obsługa
+		// z Header.astro (na samym linku) dalej się uruchamia, bo nie przerywamy propagacji zdarzenia.
+		await page.evaluate(() => {
+			document.addEventListener(
+				'click',
+				(zdarzenie) => {
+					if ((zdarzenie.target as Element).closest('#menu-mobilne a')) zdarzenie.preventDefault();
+				},
+				true
+			);
+		});
+
+		await przycisk.click();
+		await expect(przycisk).toHaveAttribute('aria-expanded', 'true');
+		await expect(menu).toBeVisible();
+
+		await menu.getByRole('link', { name: 'Kontakt', exact: true }).click();
+
+		await expect(przycisk).toHaveAttribute('aria-expanded', 'false');
+		await expect(menu).toHaveClass(MA_KLASE_HIDDEN);
+		await expect(tlo).toHaveClass(MA_KLASE_HIDDEN);
+		expect(page.url(), 'Nawigacja miała być wstrzymana — test nie sprawdza wtedy zamykania menu').toBe(adresPrzedKliknieciem);
 	});
 });
 
@@ -129,6 +185,37 @@ test.describe('fokus a przyklejony pasek na telefonie', () => {
 				return aktywny.top - pasek.bottom;
 			});
 			expect(odstep, `Krok ${krok + 1}: element z fokusem schowany pod paskiem (jego górna krawędź jest ${-odstep} px nad dolną krawędzią paska)`).toBeGreaterThanOrEqual(0);
+		}
+	});
+});
+
+// Menu nagłówka: link do bieżącej strony ma aria-current="page", reszta linków nie ma tego atrybutu wcale.
+// Menu są dwa („Główna nawigacja” od md i „Nawigacja mobilna” w hamburgerze), a zależnie od szerokości okna jedno jest zawsze
+// schowane — dlatego sprawdzamy atrybut w HTML-u (includeHidden), a nie widoczność linku.
+test.describe('nagłówek: aria-current', () => {
+	const MENU_NAGLOWKA = ['Główna nawigacja', 'Nawigacja mobilna'];
+
+	for (const link of navLinks) {
+		test(`${link.href}: w obu menu nagłówka tylko „${link.label}” jest aktualną stroną`, async ({ page }) => {
+			await page.goto(link.href);
+			for (const nazwaMenu of MENU_NAGLOWKA) {
+				const menu = page.locator(`nav[aria-label="${nazwaMenu}"]`);
+				await expect(menu, `Brak menu „${nazwaMenu}” w nagłówku`).toHaveCount(1);
+				await expect(menu.locator('[aria-current]'), `„${nazwaMenu}”: ma być dokładnie jeden link z aria-current`).toHaveCount(1);
+				await expect(
+					menu.getByRole('link', { name: link.label, exact: true, includeHidden: true }),
+					`„${nazwaMenu}”: aria-current="page" ma mieć link „${link.label}”`
+				).toHaveAttribute('aria-current', 'page');
+			}
+		});
+	}
+
+	test('strona 404 nie ma w nagłówku żadnego aria-current', async ({ page }) => {
+		await page.goto(STRONA_404);
+		for (const nazwaMenu of MENU_NAGLOWKA) {
+			const menu = page.locator(`nav[aria-label="${nazwaMenu}"]`);
+			await expect(menu, `Brak menu „${nazwaMenu}” w nagłówku`).toHaveCount(1);
+			await expect(menu.locator('[aria-current]'), `„${nazwaMenu}”: na stronie 404 żaden link nie jest aktualną stroną`).toHaveCount(0);
 		}
 	});
 });

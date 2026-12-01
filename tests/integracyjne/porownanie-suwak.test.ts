@@ -141,6 +141,14 @@ describe("PorownanieSuwak.astro: struktura HTML w obu trybach", () => {
 		expect(html).not.toContain("Przesuń linię, żeby porównać");
 	});
 
+	// Trybu przełącznika nie ma na stronie testowej (tam jest suwak), więc tę klasę sprawdzamy tu, na samym HTML-u.
+	test("tryb przełącznika: przycisk „Pokaż przed” ma noscript:hidden (bez JavaScriptu nic by nie robił)", async () => {
+		const html = await wyrenderuj(false);
+
+		const przycisk = jedenZAtrybutem(html, "data-porownanie-przelacznik");
+		expect(klasy(przycisk)).toContain("noscript:hidden");
+	});
+
 	test("tryb suwaka z „przed”: suwak z etykietą, bez przycisku, „przed” widoczne", async () => {
 		const html = await wyrenderuj(true);
 

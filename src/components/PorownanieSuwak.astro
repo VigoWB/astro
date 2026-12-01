@@ -72,7 +72,7 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 		limitSzerokosci.klasa,
 		// touch-pan-y touch-pinch-zoom: palcem w poziomie przesuwa się linię, w pionie dalej przewija się strona,
 		// a dwoma palcami można powiększyć zdjęcie.
-		{ "cursor-ew-resize touch-pan-y touch-pinch-zoom select-none": pokazSuwak },
+		{ "cursor-ew-resize noscript:cursor-auto touch-pan-y touch-pinch-zoom select-none": pokazSuwak },
 	]}
 	data-porownanie
 >
@@ -118,14 +118,16 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 
 	{pokazSuwak && (
 		<>
-			{/* Niewidoczny, ale działa z klawiatury i dla czytników ekranu. */}
+			{/* Niewidoczny, ale działa z klawiatury i dla czytników ekranu. Bez JavaScriptu (noscript:hidden) znika
+			    razem z podpowiedzią, uchwytem i przyciskiem „Pokaż przed” — nic by nie robiły; linia, etykiety „Przed” / „Po”
+			    i podział pół na pół (clip-path w CSS) zostają, bo to dalej jest porównanie. */}
 			<input
 				type="range"
 				min="0"
 				max="100"
 				value="50"
 				step="1"
-				class="sr-only"
+				class="sr-only noscript:hidden"
 				aria-label={`Porównaj zdjęcie przed i po retuszu${opis ? `: ${opis}` : ""}`}
 				data-porownanie-suwak
 			/>
@@ -143,7 +145,7 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 			</span>
 			{/* Podpowiedź na dole zdjęcia — znika (opacity-0) przy pierwszym ruchu linii: myszą, palcem albo klawiaturą. */}
 			<span
-				class="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-cien/75 px-3 py-1 text-xs font-semibold text-paper motion-safe:transition-opacity motion-safe:duration-300"
+				class="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-cien/75 px-3 py-1 text-xs font-semibold text-paper noscript:hidden motion-safe:transition-opacity motion-safe:duration-300"
 				aria-hidden="true"
 				data-porownanie-podpowiedz
 			>
@@ -155,7 +157,7 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 				aria-hidden="true"
 			>
 				{/* Uchwyt na środku linii; obwódka, gdy ukryty suwak ma fokus z klawiatury. */}
-				<span class="absolute left-1/2 top-1/2 flex size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-paper bg-cien/80 text-paper shadow-md group-has-[input:focus-visible]:ring-2 group-has-[input:focus-visible]:ring-ink group-has-[input:focus-visible]:ring-offset-2 group-has-[input:focus-visible]:ring-offset-paper">
+				<span data-porownanie-uchwyt class="absolute left-1/2 top-1/2 flex size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-paper bg-cien/80 text-paper shadow-md noscript:hidden group-has-[input:focus-visible]:ring-2 group-has-[input:focus-visible]:ring-ink group-has-[input:focus-visible]:ring-offset-2 group-has-[input:focus-visible]:ring-offset-paper">
 					<svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 						<path d="M9 6l-6 6 6 6M15 6l6 6-6 6" />
 					</svg>
@@ -169,7 +171,7 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 			type="button"
 			aria-pressed="false"
 			data-porownanie-przelacznik
-			class="absolute bottom-3 right-3 rounded-md border-2 border-paper/50 bg-cien/75 px-4 py-1.5 text-sm font-semibold text-paper backdrop-blur-sm transition-colors hover:border-paper focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-cien aria-pressed:border-przycisk aria-pressed:bg-przycisk aria-pressed:text-ink"
+			class="absolute bottom-3 right-3 noscript:hidden rounded-md border-2 border-paper/50 bg-cien/75 px-4 py-1.5 text-sm font-semibold text-paper backdrop-blur-sm transition-colors hover:border-paper focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-cien aria-pressed:border-przycisk aria-pressed:bg-przycisk aria-pressed:text-ink"
 		>
 			Pokaż przed
 		</button>

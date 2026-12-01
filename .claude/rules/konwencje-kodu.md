@@ -33,6 +33,7 @@ Dawna sekcja 8 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zm
 - Każdy interaktywny element ma etykietę (`aria-label` albo widoczny tekst).
 - Widoczny fokus przez `focus-visible:ring-2 focus-visible:ring-ink`; w stopce (ciemny blok) `focus-visible:ring-przycisk focus-visible:ring-offset-blok`, a w lightboksie i na przyciskach leżących na zdjęciu `focus-visible:ring-przycisk focus-visible:ring-offset-cien` — `ring-ink` na ciemnym tle byłby niewidoczny.
 - Szanuj `prefers-reduced-motion`: animacje przez `motion-safe:` albo sprawdzenie w skrypcie.
+- Treść (tekst, zdjęcia, karty) ma być widoczna w HTML-u bez skryptu. Klasy, które chowają ją na potrzeby animacji (`opacity-0`, `translate-*`, `blur-*`), dokłada skrypt tuż przed animacją, a nie HTML. Warianty `noscript:` (`@media (scripting: none)`) obsługują tylko wyłączony JavaScript — nie plik skryptu, który się nie wczytał (offline, bloker, przerwane pobieranie).
 - Semantyczny HTML: `<nav>`, `<main>`, `<article>`, `<footer>`, `<button type="button">`.
 - Kontrast tekstu do tła co najmniej 4.5:1 (wymóg WCAG AA); zwykły tekst — także drugoplanowy `muted` — trzymamy co najmniej 7:1.
 

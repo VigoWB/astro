@@ -26,7 +26,9 @@ const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
 ---
 
 <!-- Filtry i "Załaduj więcej" bez JS nic nie robią, a bez JS wszystkie zdjęcia i tak są widoczne
-     (Karta.astro) — noscript:hidden (media query scripting: none) chowa oba. -->
+     (Karta.astro: noscript:block na kartach spoza pierwszej porcji) — noscript:hidden (media query
+     scripting: none) chowa oba. To działa tylko przy wyłączonym JavaScripcie. Gdy plik skryptu się nie wczyta,
+     filtry zostają (aktywny jest „Wszystkie”, nic nie ginie), a „Załaduj więcej” jest niewidoczne (invisible). -->
 {pokazFiltry && (
 	<div class="mb-6 flex flex-wrap gap-2 noscript:hidden" role="group" aria-label="Filtruj galerię" data-testid="gallery-filters">
 		{kategorie.map((kat) => (
@@ -47,8 +49,9 @@ const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
      Jest w HTML od początku i pusty — region, który dopiero się pojawia, bywa przez czytniki pomijany. -->
 <p id="galeria-komunikat" role="status" class="sr-only"></p>
 
-<!-- Wszystkie zdjęcia są w HTML od razu; te poza pierwszą porcją mają klasę "hidden"
-     (miniatury i tak ładują się dopiero po pokazaniu — loading="lazy").
+<!-- Wszystkie zdjęcia są w HTML od razu i widoczne; te poza pierwszą porcją mają klasę "hidden"
+     (miniatury i tak ładują się dopiero po pokazaniu — loading="lazy"). Klasy animacji wejścia (opacity-0 itd.)
+     dokłada im skrypt na starcie (przygotujWejscie), więc bez skryptu nic nie jest przezroczyste.
      Najwyżej 3 kolumny: treść ma maks. 960 px (Container), a od 1024 px obok stoi pasek boczny.
      Przy 4–6 kolumnach miniatura na komputerze miała 145–175 px — mniej niż na tablecie. -->
 <div class="columns-2 md:columns-3 gap-3" id="galeria-grid" data-na-strone={NA_STRONE}>
@@ -68,7 +71,7 @@ const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
 {pokazZaladujWiecej && (
 	<div
 		id="load-more-container"
-		class:list={["text-center mt-8 noscript:hidden", { hidden: poczatkowoPozostalo === 0 }]}
+		class:list={["text-center mt-8 noscript:hidden", { hidden: poczatkowoPozostalo === 0, invisible: poczatkowoPozostalo > 0 }]}
 		data-testid="load-more-container"
 	>
 		<button
@@ -185,6 +188,8 @@ const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
 	let limit = NA_STRONE; // ile zdjęć (spełniających filtr) ma być teraz widocznych
 
 	// --- Fade-in zdjęć przy wjeździe w viewport ---
+	// Klasę opacity-0 mają tylko karty, którym dołożył ją przygotujWejscie (schowane albo pod ekranem w chwili startu)
+	// — to je szukają nieodkryteWidoczne i przygotujAnimacje. Karty widoczne od razu nie wjeżdżają.
 	const preferujeMniejRuchu = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 	const obserwator = preferujeMniejRuchu
@@ -230,7 +235,8 @@ const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
 		});
 	}
 
-	// Wywoływane po każdej zmianie widocznych zdjęć (start, filtr, "Załaduj więcej").
+	// Wywoływane po każdej zmianie widocznych zdjęć (start, filtr, "Załaduj więcej"). Zajmuje się tylko kartami
+	// z opacity-0: karty schowane do "Załaduj więcej" dostały ją na starcie, więc po kliknięciu wjeżdżają.
 	function przygotujAnimacje() {
 		const doOdkrycia = nieodkryteWidoczne();
 
@@ -361,24 +367,47 @@ const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
 	});
 
 	// --- Płynne pojawienie się miniatury po wczytaniu (rozmycie → ostre) ---
-	// Wcześniej robił to atrybut onload="..." w Karta.astro. Przeniesione tutaj, bo:
-	// 1) kod w atrybucie HTML zablokuje przyszła polityka CSP → miniatury zostałyby niewidoczne,
-	// 2) tu obsługujemy też zdjęcia już wczytane (z cache) i te, których nie udało się pobrać.
+	// Klasy startowe (opacity-0 blur-md scale-105) dokłada przygotujWejscie niżej, i to tylko miniaturom jeszcze
+	// niewczytanym — w HTML-u ich nie ma, więc bez skryptu (albo gdy plik skryptu nie dojdzie) miniatury są widoczne.
+	// Wcześniej robił to atrybut onload="..." w Karta.astro, ale kod w atrybucie HTML blokuje CSP.
 	function pokazMiniature(img: HTMLImageElement) {
 		img.classList.remove("opacity-0", "blur-md", "scale-105");
 	}
 
-	document.querySelectorAll<HTMLImageElement>("[data-miniatura].opacity-0").forEach((img) => {
-		if (img.complete) {
-			// Już wczytane (albo błąd pobierania) — pokazujemy od razu.
-			pokazMiniature(img);
-			return;
-		}
-		img.addEventListener("load", () => pokazMiniature(img), { once: true });
-		// Przy błędzie też pokazujemy — wtedy widać chociaż opis (alt), a nie pustą ramkę.
-		img.addEventListener("error", () => pokazMiniature(img), { once: true });
-	});
+	// --- Wejście kart i miniatur: klasy chowające dokłada skrypt, nie HTML ---
+	// Wywoływane raz, na starcie, przed pierwszym odswiez(). W HTML-u karty i miniatury są widoczne
+	// (Karta.astro), więc gdy plik tego skryptu nie dojdzie (offline, przerwane pobieranie, bloker), nic nie znika.
+	// Klasy dostaje tylko to, czego dodanie niczego widocznego nie zmienia albo co ma się jeszcze wczytać:
+	// - karta schowana (hidden) albo pod ekranem → opacity-0 translate-y-6 (wjedzie po pokazaniu / przewinięciu);
+	//   karta choć trochę na ekranie zostaje widoczna, bez animacji (migałaby: widać → znika → wjeżdża),
+	// - miniatura jeszcze niewczytana → opacity-0 blur-md scale-105 (wyostrzy się po wczytaniu); wczytana zostaje bez klas.
+	function przygotujWejscie() {
+		// Kontener „Załaduj więcej” startuje w HTML-u jako invisible (bez skryptu nie ma martwego przycisku).
+		loadMoreContainer?.classList.remove("invisible");
 
+		// Ograniczony ruch: nic nie animujemy, wszystko zostaje widoczne.
+		if (preferujeMniejRuchu) return;
+
+		wszystkieKarty.forEach((karta) => {
+			// Pierwsze zdjęcie (LCP) jest widoczne od razu, bez animacji.
+			if (karta.hasAttribute("data-priorytet")) return;
+
+			// Schowana karta ma zerowy prostokąt (top = 0), dlatego sprawdzamy hidden osobno.
+			if (karta.classList.contains("hidden") || karta.getBoundingClientRect().top >= window.innerHeight) {
+				karta.classList.add("opacity-0", "translate-y-6");
+			}
+
+			const miniatura = karta.querySelector<HTMLImageElement>("[data-miniatura]");
+			// Wczytana (albo z błędem pobierania — complete) zostaje widoczna bez klas.
+			if (!miniatura || miniatura.complete) return;
+			miniatura.classList.add("opacity-0", "blur-md", "scale-105");
+			miniatura.addEventListener("load", () => pokazMiniature(miniatura), { once: true });
+			// Przy błędzie też pokazujemy — wtedy widać chociaż opis (alt), a nie pustą ramkę.
+			miniatura.addEventListener("error", () => pokazMiniature(miniatura), { once: true });
+		});
+	}
+
+	przygotujWejscie();
 	odswiez();
 	// Zdjęcia mogą jeszcze przesunąć układ po doładowaniu — przeliczamy raz jeszcze.
 	window.addEventListener("load", () => ustawKolejnoscWierszami(nieodkryteWidoczne()), { once: true });

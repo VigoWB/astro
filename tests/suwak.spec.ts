@@ -107,6 +107,32 @@ test('pierwszy ekran: na dużym monitorze zdjęcie ma pełną szerokość kolumn
 	expect(szerokosci.zdjecie).toBeCloseTo(szerokosci.kolumna, 0);
 });
 
+// Bez JavaScriptu (noscript:hidden i noscript:cursor-auto w PorownanieSuwak.astro) znikają elementy, które nic by nie robiły:
+// podpowiedź, uchwyt i ukryty suwak, a kursor wraca do zwykłego. Zostaje nieruchomy podział pół na pół z linią
+// i etykietami „Przed” / „Po” — to dalej jest porównanie. Build testowy ma tryb suwaka (pilnuje tego otworzSuwak wyżej).
+test.describe('suwak bez JavaScriptu', () => {
+	test.use({ javaScriptEnabled: false });
+
+	test('podpowiedź, uchwyt i ukryty suwak są schowane, a podział pół na pół z linią i etykietami zostaje', async ({ page }) => {
+		await page.goto('/');
+		const porownanie = page.locator('[data-porownanie]');
+		await expect(page.locator('[data-porownanie-suwak]'), 'Brak suwaka — dane testowe mają parę do suwaka, a strona pokazuje przełącznik „Pokaż przed” (sprawdź index.astro i PorownanieSuwak.astro)').toHaveCount(1);
+
+		// toBeHidden przechodzi też dla elementu, którego nie ma — dlatego najpierw sprawdzamy, że jest w HTML-u.
+		for (const atrybut of ['data-porownanie-podpowiedz', 'data-porownanie-uchwyt', 'data-porownanie-suwak']) {
+			await expect(page.locator(`[${atrybut}]`), `${atrybut} ma być w HTML-u (schowany, nie usunięty)`).toHaveCount(1);
+			await expect(page.locator(`[${atrybut}]`), `${atrybut} ma być schowany bez JavaScriptu`).toBeHidden();
+		}
+		await expect(porownanie).toHaveCSS('cursor', 'auto');
+
+		await expect(porownanie.getByText('Przed', { exact: true })).toBeVisible();
+		await expect(porownanie.getByText('Po', { exact: true })).toBeVisible();
+		await expect(page.locator('[data-porownanie-linia]')).toBeVisible();
+		await expect(page.locator('[data-porownanie-przed]')).toBeVisible();
+		await expect(page.locator('[data-porownanie-przed]')).toHaveCSS('clip-path', 'inset(0px 50% 0px 0px)');
+	});
+});
+
 test('suwak: czytnik ekranu dostaje opis wartości, a nie samą liczbę', async ({ page }) => {
 	await otworzSuwak(page);
 	const suwak = page.locator('[data-porownanie-suwak]');

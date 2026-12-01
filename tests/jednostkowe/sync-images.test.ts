@@ -6,17 +6,21 @@ import {
 	bezPolskichLiter,
 	czyDodacBezPrzed,
 	czyJpg,
+	kluczeDoUsuniecia,
 	kluczZnak,
 	liczbaLubNull,
 	nazwyWersjiPrzed,
 	odczytajOpcje,
+	ostrzezenieOScaleniu,
 	parsujKategorie,
 	plikiPrzedBezPary,
 	podpowiedzDoBleduR2,
 	podsumowanieSprawdzenia,
+	radaPoPrzerwanejPodmianie,
 	rozbijNaNumery,
 	segmentyJpeg,
 	tekstLubNull,
+	uwagiPrzedUsunieciem,
 	wybierzPlikPrzed,
 	wybierzZdjecia,
 	wyczyscExifDoR2,
@@ -35,6 +39,52 @@ describe("kluczZnak()", () => {
 
 	test.each(["znak/DSC_1.jpg", "DSC_1.jpg", "Zdjecia/DSC_1.jpg"])("przerywa przy kluczu spoza zdjecia/: %s", (klucz) => {
 		expect(() => kluczZnak(klucz)).toThrow("nieoczekiwany klucz R2");
+	});
+});
+
+describe("kluczeDoUsuniecia()", () => {
+	const zPrzed = {
+		r2_klucz: "zdjecia/listopad_26_EDYCJA_DSC1.jpg",
+		r2_klucz_przed: "zdjecia/listopad_26_PRZED_DSC1.jpg",
+	};
+	const bezPrzed = { r2_klucz: "zdjecia/listopad_26_EDYCJA_DSC2.jpg", r2_klucz_przed: null };
+
+	test("zdjęcie z „przed”: oryginał i kopia ze znakiem dla „po”, potem to samo dla „przed”", () => {
+		expect(kluczeDoUsuniecia(zPrzed)).toEqual([
+			"zdjecia/listopad_26_EDYCJA_DSC1.jpg",
+			"znak/listopad_26_EDYCJA_DSC1.jpg",
+			"zdjecia/listopad_26_PRZED_DSC1.jpg",
+			"znak/listopad_26_PRZED_DSC1.jpg",
+		]);
+	});
+
+	test("zdjęcie bez „przed”: tylko oryginał i kopia ze znakiem", () => {
+		expect(kluczeDoUsuniecia(bezPrzed)).toEqual([
+			"zdjecia/listopad_26_EDYCJA_DSC2.jpg",
+			"znak/listopad_26_EDYCJA_DSC2.jpg",
+		]);
+	});
+
+	test.each([
+		["z „przed”", zPrzed],
+		["bez „przed”", bezPrzed],
+	])("każdy oryginał ma na liście swoją kopię ze znakiem wodnym (%s)", (_opis, wiersz) => {
+		const klucze = kluczeDoUsuniecia(wiersz);
+		const oryginaly = klucze.filter((klucz) => klucz.startsWith("zdjecia/"));
+		expect(oryginaly.length).toBeGreaterThan(0);
+		for (const oryginal of oryginaly) {
+			expect(
+				klucze,
+				`kopia ze znakiem wodnym dla ${oryginal} — bez niej w publicznym buckecie zostałoby zdjęcie z usuniętej pracy`,
+			).toContain(oryginal.replace(/^zdjecia\//, "znak/"));
+		}
+	});
+
+	test("klucz spoza zdjecia/ przerywa, zanim cokolwiek zostanie skasowane", () => {
+		expect(() => kluczeDoUsuniecia({ r2_klucz: "znak/DSC_1.jpg", r2_klucz_przed: null })).toThrow("nieoczekiwany klucz R2");
+		expect(() => kluczeDoUsuniecia({ r2_klucz: "zdjecia/DSC_1.jpg", r2_klucz_przed: "znak/DSC_1.jpg" })).toThrow(
+			"nieoczekiwany klucz R2",
+		);
 	});
 });
 
@@ -573,6 +623,75 @@ describe("parsujKategorie() i bezBom()", () => {
 	});
 });
 
+// Teksty poniżej są wpisane dosłownie (znak ⚠️ to dwa znaki: U+26A0 i U+FE0F) — test porównuje je co do znaku.
+describe("uwagiPrzedUsunieciem()", () => {
+	const wyroznione = '   ⚠️  To zdjęcie jest w "Wybranych pracach" na stronie głównej — zniknie stamtąd.';
+	const suwak = "   ⚠️  To zdjęcie jest parą do suwaka na stronie głównej — w jego miejscu pojawi się zdjęcie zastępcze.";
+	const rada = "   Po usunięciu wybierz inne: npm run sync-images -- --wyroznij (przed wysłaniem PR-a, żeby poszło razem).";
+
+	test("bez oznaczeń: brak uwag", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 0, para_suwaka: 0 })).toEqual([]);
+	});
+
+	test("samo wyróżnienie: ostrzeżenie i rada", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 1, para_suwaka: 0 })).toEqual([wyroznione, rada]);
+	});
+
+	test("sama para do suwaka: ostrzeżenie i rada", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 0, para_suwaka: 1 })).toEqual([suwak, rada]);
+	});
+
+	test("wyróżnione i para do suwaka: dwa ostrzeżenia i jedna rada na końcu", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 1, para_suwaka: 1 })).toEqual([wyroznione, suwak, rada]);
+	});
+});
+
+describe("ostrzezenieOScaleniu()", () => {
+	const wspolne = [
+		"⚠️  Zdjęcia w R2 już się zmieniły, a strona na main dalej korzysta ze starego galeria.json.",
+		"   Wyślij ten plik jako PR od razu i scal go, zanim scalisz cokolwiek innego (także PR-y Dependabota).",
+	];
+
+	test("--usun: ostrzega, że build i CI padną", () => {
+		expect(ostrzezenieOScaleniu("--usun", true)).toEqual([
+			...wspolne,
+			"   Do tego czasu build strony i CI innych PR-ów padną — usuniętego zdjęcia nie ma już w R2.",
+		]);
+	});
+
+	test("--podmien: ostrzega o starych wymiarach i danych z aparatu", () => {
+		expect(ostrzezenieOScaleniu("--podmien", true)).toEqual([
+			...wspolne,
+			"   Do tego czasu nowe wdrożenie może pokazać podmienione zdjęcie ze starymi wymiarami i danymi z aparatu.",
+		]);
+	});
+
+	test.each(["--usun", "--podmien"])("%s bez zmiany galeria.json: brak ostrzeżenia", (opcja) => {
+		expect(ostrzezenieOScaleniu(opcja, false)).toEqual([]);
+	});
+
+	test.each([null, "--uzupelnij", "--wyroznij"])("tryb %j nie ostrzega, nawet gdy galeria.json się zmienił", (opcja) => {
+		expect(ostrzezenieOScaleniu(opcja, true)).toEqual([]);
+	});
+});
+
+describe("radaPoPrzerwanejPodmianie()", () => {
+	const plik = "październik_26_EDYCJA_DSC7102.jpg";
+
+	test("błąd R2, internetu albo zapisu: wystarczy uruchomić jeszcze raz", () => {
+		expect(radaPoPrzerwanejPodmianie(plik, true)).toBe(
+			"   Podmiana nie skończyła się — baza i galeria.json są bez zmian. Uruchom to samo polecenie jeszcze raz: npm run sync-images -- --podmien październik_26_EDYCJA_DSC7102.jpg",
+		);
+	});
+
+	test("błąd pliku: ponowne uruchomienie da ten sam błąd, najpierw trzeba usunąć przyczynę", () => {
+		expect(radaPoPrzerwanejPodmianie(plik, false)).toBe(
+			"   Podmiana nie skończyła się — baza i galeria.json są bez zmian. Samo ponowne uruchomienie da ten sam błąd:\n" +
+				"   najpierw zrób to, co radzi komunikat wyżej, potem uruchom: npm run sync-images -- --podmien październik_26_EDYCJA_DSC7102.jpg",
+		);
+	});
+});
+
 // Testy nie mogą uruchomić scripts/sync-images.mjs (zakaz w AGENTS.md), więc czytamy go jako tekst.
 // Błąd przenosin (np. brak nazwy w imporcie) wyszedłby inaczej dopiero u Wiktora przy dodawaniu zdjęć.
 describe("Skrypt korzysta z modułu poprawnie", () => {
@@ -655,9 +774,24 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(kodBezKomentarzy).not.toContain("Pomijam pliki PNG");
 	});
 
-	test("przerwana --podmien mówi, że wystarczy uruchomić to samo polecenie jeszcze raz", () => {
-		expect(kodBezKomentarzy).toContain("Podmiana nie skończyła się — baza i galeria.json są bez zmian.");
-		expect(kodBezKomentarzy).toMatch(/npm run sync-images -- --podmien \$\{opcjeUruchomienia\.plik\}/);
+	// Rada po przerwanej --podmien zależy od rodzaju błędu (R2, internet, zapis albo zły plik) —
+	// rozstrzyga o niej radaPoPrzerwanejPodmianie() w module, a skrypt nie ma własnej wersji tekstu.
+	test("rada po przerwanej --podmien pochodzi z radaPoPrzerwanejPodmianie(), z rodzajem błędu", () => {
+		expect(kodBezKomentarzy).toMatch(
+			/\bradaPoPrzerwanejPodmianie\s*\(\s*opcjeUruchomienia\.plik\s*,\s*err\s+instanceof\s+BladGlobalny\s*\)/,
+		);
+		expect(kodBezKomentarzy).not.toContain("Podmiana nie skończyła się");
+	});
+
+	test("--usun bierze klucze z kluczeDoUsuniecia() i mówi o wyróżnieniu przez uwagiPrzedUsunieciem()", () => {
+		const usuwanie = cialo("usunZdjecie");
+		expect(usuwanie).toMatch(/\bkluczeDoUsuniecia\s*\(/);
+		expect(usuwanie).toMatch(/\buwagiPrzedUsunieciem\s*\(/);
+		expect(usuwanie).not.toMatch(/\bkluczZnak\s*\(/);
+	});
+
+	test("na końcu pracy skrypt ostrzega przez ostrzezenieOScaleniu() z informacją, czy galeria.json się zmienił", () => {
+		expect(cialo("main")).toMatch(/\bostrzezenieOScaleniu\s*\([^)]*\bzmienionoJson\b[^)]*\)/);
 	});
 });
 

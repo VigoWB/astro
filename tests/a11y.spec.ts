@@ -19,7 +19,7 @@ const TAGI_WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best
 async function naruszeniaAxe(page: Page, wylaczoneReguly: string[] = [], pominiete: string[] = []): Promise<string[]> {
 	const axe = new AxeBuilder({ page })
 		.withTags(TAGI_WCAG)
-		.exclude('.cf-turnstile')
+		.exclude('[data-testid="contact-turnstile"]')
 		.disableRules(wylaczoneReguly);
 	for (const selektor of pominiete) axe.exclude(selektor);
 	const wynik = await axe.analyze();

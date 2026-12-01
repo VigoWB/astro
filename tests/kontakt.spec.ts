@@ -1,30 +1,71 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Locator, Page } from '@playwright/test';
-import { test, expect, podstawAtrapeTurnstile, poczekajNaTokenTurnstile, sprawdzIdFormspree, wypelnijFormularz } from './pomocnicze';
+import type { Locator, Page, Route } from '@playwright/test';
+import {
+	test,
+	expect,
+	adresMailowyFormularza,
+	podstawAtrapeTurnstile,
+	poczekajNaTokenTurnstile,
+	sprawdzIdFormspree,
+	wypelnijFormularz,
+	type TrybAtrapyTurnstile,
+} from './pomocnicze';
 
 // Testy formularza nie zależą od Cloudflare: skrypt Turnstile podmieniamy atrapą, która
-// od razu wstawia token (tests/pomocnicze.ts). Nieudany test znaczy więc "formularz zepsuty",
-// a nie "brak sieci do Cloudflare". Prawdziwy widżet sprawdza osobny test na końcu pliku —
-// jego komunikat mówi wprost, czego brakuje (sieci czy właściwego klucza).
+// od razu wstawia token (tests/pomocnicze.ts; tryby 'bez-tokenu' i 'blad' dla komunikatów bez tokenu).
+// Nieudany test znaczy więc "formularz zepsuty", a nie "brak sieci do Cloudflare". Prawdziwy widżet
+// sprawdza osobny blok na końcu pliku — jego komunikat mówi wprost, czego brakuje (sieci czy właściwego klucza).
 
 const status = (page: Page) => page.getByTestId('contact-status');
 
 interface Wyslane {
 	adres: string;
 	tresc: string;
+	// Nagłówki zapytania, nazwy małymi literami (tak podaje je Playwright).
+	naglowki: Record<string, string>;
 }
 
-// Podstawia odpowiedź Formspree i zapisuje, co formularz faktycznie wysłał.
-async function podstawFormspree(page: Page, reakcja: { status: number; body?: unknown } | 'brak-sieci'): Promise<Wyslane[]> {
+function zapiszWyslane(route: Route): Wyslane {
+	return {
+		adres: route.request().url(),
+		tresc: route.request().postDataBuffer()?.toString('utf8') ?? '',
+		naglowki: route.request().headers(),
+	};
+}
+
+// Teksty komunikatów formularza z adresem e-mail (src/components/ContactForm.astro). Porównujemy je w całości,
+// żeby test wykrył także zgubiony adres, a nie tylko początek zdania.
+const komunikaty = {
+	weryfikacjaTrwa: (adres: string) =>
+		`Trwa jeszcze weryfikacja, że nie jesteś robotem. Jeśli nad przyciskiem widać pole weryfikacji, zaznacz je i wyślij ponownie albo napisz na ${adres}.`,
+	weryfikacjaBlad: (adres: string) => `Weryfikacja antyspamowa nie zadziałała. Spróbuj ponownie za chwilę albo napisz na ${adres}.`,
+	skryptNiewczytany: (adres: string) =>
+		`Weryfikacja antyspamowa jeszcze się nie wczytała — poczekaj chwilę. Jeśli to się powtarza, wyłącz blokadę reklam dla tej strony i odśwież ją albo napisz na ${adres}.`,
+	zaDuzoProb: (adres: string) => `Za dużo prób wysyłki z tego łącza. Odczekaj chwilę i spróbuj ponownie albo napisz na ${adres}.`,
+	zaDlugo: (adres: string) =>
+		`Wysyłka trwa zbyt długo i nie wiem, czy wiadomość dotarła. Spróbuj ponownie za chwilę albo napisz na ${adres} — gdyby przyszła dwa razy, nic się nie stanie.`,
+	odrzucone: (adres: string) => `Nie udało się wysłać wiadomości. Sprawdź dane i spróbuj jeszcze raz albo napisz na ${adres}.`,
+};
+
+// Podstawia odpowiedź Formspree i zapisuje, co formularz faktycznie wysłał. Odpowiedź domyślnie jest JSON-em;
+// `contentType` pozwala podstawić np. HTML (strona błędu bramki zamiast JSON-a).
+async function podstawFormspree(
+	page: Page,
+	reakcja: { status: number; body?: unknown; contentType?: string } | 'brak-sieci'
+): Promise<Wyslane[]> {
 	const wyslane: Wyslane[] = [];
 	await page.route('**/formspree.io/**', async (route) => {
-		wyslane.push({ adres: route.request().url(), tresc: route.request().postDataBuffer()?.toString('utf8') ?? '' });
+		wyslane.push(zapiszWyslane(route));
 		if (reakcja === 'brak-sieci') {
 			await route.abort('failed');
 			return;
 		}
-		await route.fulfill({ status: reakcja.status, contentType: 'application/json', body: JSON.stringify(reakcja.body ?? {}) });
+		await route.fulfill({
+			status: reakcja.status,
+			contentType: reakcja.contentType ?? 'application/json',
+			body: typeof reakcja.body === 'string' ? reakcja.body : JSON.stringify(reakcja.body ?? {}),
+		});
 	});
 	return wyslane;
 }
@@ -36,7 +77,7 @@ async function podstawWstrzymanaFormspree(page: Page): Promise<{ wyslane: Wyslan
 	const odpowiedzGotowa = new Promise<void>((gotowe) => (zwolnij = gotowe));
 	const wyslane: Wyslane[] = [];
 	await page.route('**/formspree.io/**', async (route) => {
-		wyslane.push({ adres: route.request().url(), tresc: route.request().postDataBuffer()?.toString('utf8') ?? '' });
+		wyslane.push(zapiszWyslane(route));
 		await odpowiedzGotowa;
 		await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }).catch(() => {});
 	});
@@ -77,31 +118,29 @@ async function sprawdzBrakBleduWTrakciePisania(page: Page, blad: Locator, pole: 
 	await expect(pole).not.toHaveAttribute('aria-invalid', 'true');
 }
 
-async function otworzFormularz(page: Page) {
-	await podstawAtrapeTurnstile(page);
+async function otworzFormularz(page: Page, tryb: TrybAtrapyTurnstile = 'token') {
+	await podstawAtrapeTurnstile(page, tryb);
 	await page.goto('/kontakt/');
+}
+
+// Turnstile ma być włączony — build testowy ustawia klucz testowy (scripts/build-testowy.mjs, pilnuje tego też
+// dane-testowe.spec.ts). Bez tej asercji poczekajNaTokenTurnstile() po cichu pomijałoby token, a testy komunikatów
+// bez tokenu niczego by nie sprawdzały (formularz bez Turnstile wysyła się bez tokenu).
+async function sprawdzTurnstileWlaczony(page: Page) {
+	await expect(
+		page.getByTestId('contact-form'),
+		'Formularz bez włączonego Turnstile — build testowy powinien ustawić testowy PUBLIC_TURNSTILE_SITE_KEY (scripts/build-testowy.mjs)'
+	).toHaveAttribute('data-turnstile-enabled', 'true');
 }
 
 test.describe('Formularz kontaktowy', () => {
 	test('wysyłka: wpisane dane trafiają do Formspree, przycisk blokuje się na czas wysyłki, potem podziękowanie', async ({ page }) => {
 		// Odpowiedź Formspree wstrzymujemy do chwili, aż test sprawdzi stan "w trakcie wysyłki".
-		let zwolnijOdpowiedz = () => {};
-		const odpowiedzGotowa = new Promise<void>((gotowe) => (zwolnijOdpowiedz = gotowe));
-		const wyslane: Wyslane[] = [];
-		await page.route('**/formspree.io/**', async (route) => {
-			wyslane.push({ adres: route.request().url(), tresc: route.request().postDataBuffer()?.toString('utf8') ?? '' });
-			await odpowiedzGotowa;
-			await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
-		});
+		const { wyslane, zwolnij: zwolnijOdpowiedz } = await podstawWstrzymanaFormspree(page);
 
 		await otworzFormularz(page);
 		await sprawdzIdFormspree(page);
-		// Turnstile ma być włączony — build testowy ustawia klucz testowy (scripts/build-testowy.mjs, pilnuje tego też
-		// dane-testowe.spec.ts). Bez tej asercji poczekajNaTokenTurnstile() po cichu pomijałoby token.
-		await expect(
-			page.getByTestId('contact-form'),
-			'Formularz bez włączonego Turnstile — build testowy powinien ustawić testowy PUBLIC_TURNSTILE_SITE_KEY (scripts/build-testowy.mjs)'
-		).toHaveAttribute('data-turnstile-enabled', 'true');
+		await sprawdzTurnstileWlaczony(page);
 		await wypelnijFormularz(page);
 		await poczekajNaTokenTurnstile(page);
 
@@ -128,8 +167,13 @@ test.describe('Formularz kontaktowy', () => {
 		expect(pola.message).toBe('To jest testowa wiadomość o wystarczającej długości.');
 		expect(pola.subject).toBe('Zapytanie o wycenę — Wiktor Testowy');
 		expect(pola['cf-turnstile-response']).toBe('atrapa-tokenu-1');
+		// Formspree ma dostać prośbę o odpowiedź JSON (bez tego odpowiada przekierowaniem na swoją stronę).
+		expect(wyslane[0].naglowki.accept).toBe('application/json');
 		// Token działa tylko raz — po wysyłce formularz prosi widżet o nowy (kolejna wiadomość bez odświeżania strony).
 		await expect(page.locator('input[name="cf-turnstile-response"]')).toHaveValue('atrapa-tokenu-2');
+		// Widżet wyrenderowany jeden raz, a odnowiony identyfikatorem z render() — nie elementem ani bez argumentu.
+		expect(await page.evaluate(() => window.atrapaTurnstile.renderowania), 'Widżet Turnstile wyrenderowany inną liczbę razy niż raz').toBe(1);
+		expect(await page.evaluate(() => window.atrapaTurnstile.resety), 'Reset Turnstile bez identyfikatora widżetu albo więcej niż raz').toEqual(['atrapa-widzet-1']);
 
 		// Formularz wyczyszczony.
 		await expect(page.getByTestId('contact-name')).toHaveValue('');
@@ -323,10 +367,185 @@ test.describe('Formularz kontaktowy', () => {
 
 		await expect(status(page)).toContainText('Usługa formularza chwilowo nie działa');
 		await expect(status(page)).not.toContainText('Internal server error');
-		const adresMailowy = await page.getByTestId('contact-form').getAttribute('data-email');
-		if (adresMailowy) {
-			await expect(status(page)).toContainText(adresMailowy);
+		await expect(status(page)).toContainText(await adresMailowyFormularza(page));
+	});
+
+	test('błąd Formspree (429): komunikat o zbyt wielu próbach, z adresem e-mail', async ({ page }) => {
+		const wyslane = await podstawFormspree(page, { status: 429, body: { ok: false, error: 'Too many requests' } });
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		await expect(status(page)).toHaveText(komunikaty.zaDuzoProb(await adresMailowyFormularza(page)));
+		expect(wyslane).toHaveLength(1);
+		// Wpisana wiadomość zostaje — można spróbować jeszcze raz.
+		await expect(page.getByTestId('contact-message')).toHaveValue('To jest testowa wiadomość o wystarczającej długości.');
+	});
+
+	test('odpowiedź błędu 400 z treścią HTML (nie JSON): komunikat z adresem, bez błędu strony', async ({ page }) => {
+		const bledyStrony: string[] = [];
+		page.on('pageerror', (blad) => bledyStrony.push(blad.message));
+		await podstawFormspree(page, { status: 400, contentType: 'text/html', body: '<!doctype html><title>Bad Request</title><h1>400 Bad Request</h1>' });
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		await expect(status(page)).toHaveText(komunikaty.odrzucone(await adresMailowyFormularza(page)));
+		await expect(page.getByTestId('contact-submit')).toBeEnabled();
+		expect(bledyStrony, 'Odpowiedź niebędąca JSON-em wywołała błąd strony').toEqual([]);
+	});
+
+	test('walidacja: najkrótsze imię to 2 znaki (spacje na brzegach się nie liczą), najkrótsza wiadomość to 10 znaków', async ({ page }) => {
+		await otworzFormularz(page);
+		const imie = page.getByTestId('contact-name');
+		const bladImienia = page.locator('#kontakt-name-blad');
+		const wiadomosc = page.getByTestId('contact-message');
+		const bladWiadomosci = page.locator('#kontakt-message-blad');
+
+		// Imię: 1 znak (także ze spacjami) to za mało, 2 znaki wystarczają.
+		for (const wpisane of ['a', ' a ']) {
+			await imie.fill(wpisane);
+			await imie.press('Tab');
+			await expect(bladImienia, `Imię „${wpisane}” powinno być za krótkie`).toHaveText('To imię wygląda na zbyt krótkie.');
+			await expect(imie).toHaveAttribute('aria-invalid', 'true');
 		}
+		await imie.fill('ab');
+		await imie.press('Tab');
+		await sprawdzBrakBleduWTrakciePisania(page, bladImienia, imie);
+
+		// Wiadomość: 9 znaków to za mało, 10 znaków wystarcza.
+		await wiadomosc.fill('123456789');
+		await wiadomosc.press('Tab');
+		await expect(bladWiadomosci).toHaveText('Wiadomość jest zbyt krótka (min. 10 znaków).');
+		await expect(wiadomosc).toHaveAttribute('aria-invalid', 'true');
+		await wiadomosc.fill('1234567890');
+		await wiadomosc.press('Tab');
+		await sprawdzBrakBleduWTrakciePisania(page, bladWiadomosci, wiadomosc);
+	});
+});
+
+test.describe('Formularz kontaktowy: weryfikacja Turnstile', () => {
+	test('widżet bez tokenu (klient jeszcze nie zaznaczył pola): komunikat z adresem, nic nie wychodzi, przycisk aktywny', async ({ page }) => {
+		const wyslane = await podstawFormspree(page, { status: 200 });
+		await otworzFormularz(page, 'bez-tokenu');
+		await sprawdzIdFormspree(page);
+		await sprawdzTurnstileWlaczony(page);
+		await wypelnijFormularz(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		await expect(status(page)).toHaveText(komunikaty.weryfikacjaTrwa(await adresMailowyFormularza(page)));
+		await expect(page.getByTestId('contact-submit')).toBeEnabled();
+		expect(wyslane).toHaveLength(0);
+	});
+
+	test('widżet zgłosił błąd (error-callback): komunikat z adresem, nic nie wychodzi', async ({ page }) => {
+		const wyslane = await podstawFormspree(page, { status: 200 });
+		await otworzFormularz(page, 'blad');
+		await sprawdzIdFormspree(page);
+		await sprawdzTurnstileWlaczony(page);
+		await wypelnijFormularz(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		await expect(status(page)).toHaveText(komunikaty.weryfikacjaBlad(await adresMailowyFormularza(page)));
+		await expect(page.getByTestId('contact-submit')).toBeEnabled();
+		expect(wyslane).toHaveLength(0);
+	});
+
+	test('skrypt Turnstile zablokowany (np. blokadą reklam): komunikat z adresem, nic nie wychodzi', async ({ page }) => {
+		const wyslane = await podstawFormspree(page, { status: 200 });
+		await page.route('https://challenges.cloudflare.com/turnstile/**', (route) => route.abort());
+		await page.goto('/kontakt/');
+		await sprawdzIdFormspree(page);
+		await sprawdzTurnstileWlaczony(page);
+		expect(await page.evaluate(() => 'turnstile' in window), 'Skrypt Turnstile się wczytał mimo blokady — test niczego by nie sprawdzał').toBe(false);
+		await wypelnijFormularz(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		await expect(status(page)).toHaveText(komunikaty.skryptNiewczytany(await adresMailowyFormularza(page)));
+		expect(wyslane).toHaveLength(0);
+	});
+});
+
+test.describe('Formularz kontaktowy: wysyłka w szczególnych sytuacjach', () => {
+	test('dwa requestSubmit() pod rząd dają jedno zapytanie do Formspree', async ({ page }) => {
+		const { wyslane, zwolnij } = await podstawWstrzymanaFormspree(page);
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		// Oba wywołania w jednym zadaniu przeglądarki: drugie przychodzi, zanim pierwsze dostanie odpowiedź.
+		await page.evaluate(() => {
+			const formularz = document.getElementById('formularz-kontaktowy') as HTMLFormElement;
+			formularz.requestSubmit();
+			formularz.requestSubmit();
+		});
+		await expect.poll(() => wyslane.length).toBe(1);
+		zwolnij();
+
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+		expect(wyslane, 'Druga wysyłka przeszła mimo trwającej pierwszej').toHaveLength(1);
+	});
+
+	test('temat maila: klamry z imienia znikają (Formspree podstawia {{ pole }}), pole name idzie bez zmian', async ({ page }) => {
+		const wyslane = await podstawFormspree(page, { status: 200 });
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+
+		// 1. Imię z nazwą pola Formspree: w temacie zostaje sama nazwa, pole name bez zmian.
+		await wypelnijFormularz(page);
+		await page.getByTestId('contact-name').fill('{{ message }}');
+		await poczekajNaTokenTurnstile(page);
+		await page.getByTestId('contact-submit').click();
+		await expect.poll(() => wyslane.length).toBe(1);
+		const pierwsza = polaWysylki(wyslane[0].tresc);
+		expect(pierwsza.subject).toBe('Zapytanie o wycenę — message');
+		expect(pierwsza.name).toBe('{{ message }}');
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+
+		// 2. Samo „{}}{”: usunięcie par „{{”/„}}” skleiłoby nową parę, więc klamry znikają pojedynczo; po nich
+		// imienia nie ma, więc temat to sam „Zapytanie o wycenę” (bez „ — ”).
+		await wypelnijFormularz(page);
+		await page.getByTestId('contact-name').fill('{}}{');
+		await poczekajNaTokenTurnstile(page);
+		await page.getByTestId('contact-submit').click();
+		await expect.poll(() => wyslane.length).toBe(2);
+		const druga = polaWysylki(wyslane[1].tresc);
+		expect(druga.subject).toBe('Zapytanie o wycenę');
+		expect(druga.name).toBe('{}}{');
+	});
+
+	test('„Dziękuję!” znika, gdy klient zaczyna pisać następną wiadomość (także przy zmianie listy wyboru)', async ({ page }) => {
+		await podstawFormspree(page, { status: 200 });
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		const przycisk = page.getByTestId('contact-submit');
+		await przycisk.click();
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+
+		// Pierwszy wpisany znak w polu tekstowym czyści potwierdzenie.
+		await page.getByTestId('contact-name').fill('W');
+		await expect(status(page)).toBeEmpty();
+
+		// To samo po kolejnej udanej wysyłce, przy zmianie listy wyboru (nie pola tekstowego).
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+		await przycisk.click();
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+		await page.getByTestId('contact-liczba-zdjec').selectOption('6–20');
+		await expect(status(page)).toBeEmpty();
 	});
 });
 
@@ -376,11 +595,37 @@ test.describe('Formularz kontaktowy: stary Safari i fokus po wysyłce', () => {
 		await expect(przycisk).toBeDisabled();
 
 		await page.clock.fastForward(2_000); // razem 16 s > 15 s
-		await expect(status(page)).toContainText('Wysyłka trwa zbyt długo');
+		await expect(status(page)).toHaveText(komunikaty.zaDlugo(await adresMailowyFormularza(page)));
 		await expect(status(page)).not.toContainText('Brak połączenia');
 		await expect(przycisk).toBeEnabled();
 		// Wpisana wiadomość zostaje — można spróbować jeszcze raz.
 		await expect(page.getByTestId('contact-message')).toHaveValue('To jest testowa wiadomość o wystarczającej długości.');
+		zwolnij();
+	});
+
+	test('limit 15 s w przeglądarce z AbortSignal.timeout (ścieżka natywna): „Wysyłka trwa zbyt długo”, a nie „Brak połączenia”', async ({ page }) => {
+		// Jak wyżej, ale bez udawania starego Safari: formularz bierze AbortSignal.timeout, a nie wersję zapasową.
+		// page.clock podstawia własne AbortSignal.timeout i to jego przerwanie sprawdzamy.
+		await page.clock.install();
+		const { wyslane, zwolnij } = await podstawWstrzymanaFormspree(page); // Formspree nie odpowiada
+		await otworzFormularz(page);
+		expect(
+			await page.evaluate(() => typeof AbortSignal.timeout),
+			'AbortSignal.timeout nie istnieje w tej przeglądarce — test sprawdzałby wersję zapasową, a nie ścieżkę natywną'
+		).toBe('function');
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		const przycisk = page.getByTestId('contact-submit');
+		await przycisk.click();
+		await expect(przycisk).toBeDisabled();
+		await expect.poll(() => wyslane.length).toBe(1);
+
+		await page.clock.fastForward(16_000); // > 15 s
+		await expect(status(page)).toHaveText(komunikaty.zaDlugo(await adresMailowyFormularza(page)));
+		await expect(status(page)).not.toContainText('Brak połączenia');
+		await expect(przycisk).toBeEnabled();
 		zwolnij();
 	});
 
@@ -537,23 +782,67 @@ test.describe('Formularz kontaktowy: wiadomość z linku „Zapytaj o podobny re
 });
 
 test.describe('Turnstile (prawdziwy widżet Cloudflare)', () => {
-	test('widżet wczytuje się i wydaje token', async ({ page }) => {
-		await page.goto('/kontakt/');
-		test.skip(
-			(await page.getByTestId('contact-form').getAttribute('data-turnstile-enabled')) !== 'true',
-			'Build bez PUBLIC_TURNSTILE_SITE_KEY — Turnstile jest wyłączony'
-		);
-
+	// Czeka na skrypt Cloudflare (render=explicit: widżet renderuje potem skrypt formularza). Lokalnie bez dostępu do
+	// Cloudflare test jest pomijany (z powodem w raporcie); w CI musi przejść.
+	async function poczekajNaSkryptCloudflare(page: Page) {
 		const skryptWczytany = await page
 			.waitForFunction(() => 'turnstile' in window, undefined, { timeout: 10_000 })
 			.then(() => true, () => false);
-		// Lokalnie bez dostępu do Cloudflare test jest pomijany (z powodem w raporcie); w CI musi przejść.
 		test.skip(!skryptWczytany && !process.env.CI, 'Brak połączenia z challenges.cloudflare.com — ten test sprawdza CI');
 		expect(skryptWczytany, 'Skrypt Turnstile się nie wczytał — brak połączenia z challenges.cloudflare.com').toBe(true);
+	}
 
+	const poleTokenu = (page: Page) => page.locator('input[name="cf-turnstile-response"]');
+	const KOMUNIKAT_BRAKU_TOKENU =
+		'Widżet nie wydał tokenu. Build testowy ma klucz testowy Cloudflare (scripts/build-testowy.mjs) — uruchom testy przez `npm test`';
+
+	test('widżet wczytuje się i wydaje token', async ({ page }) => {
+		await page.goto('/kontakt/');
+		await sprawdzTurnstileWlaczony(page);
+		await poczekajNaSkryptCloudflare(page);
+
+		await expect(poleTokenu(page), KOMUNIKAT_BRAKU_TOKENU).toHaveValue(/.+/, { timeout: 15_000 });
+	});
+
+	test('po wysyłce widżet wydaje nowy token — druga wiadomość bez odświeżania też ma token', async ({ page }) => {
+		const bledyStrony: string[] = [];
+		page.on('pageerror', (blad) => bledyStrony.push(blad.message));
+		// Formspree podstawione, a Turnstile prawdziwy (bez atrapy): sprawdzamy, że odnowienie tokenu identyfikatorem
+		// z render() naprawdę działa w prawdziwym widżecie.
+		const wyslane = await podstawFormspree(page, { status: 200 });
+		await page.goto('/kontakt/');
+		await sprawdzIdFormspree(page);
+		await sprawdzTurnstileWlaczony(page);
+		await poczekajNaSkryptCloudflare(page);
+
+		await expect(poleTokenu(page), KOMUNIKAT_BRAKU_TOKENU).toHaveValue(/.+/, { timeout: 15_000 });
+
+		// Pierwsza wiadomość.
+		await wypelnijFormularz(page);
+		await page.getByTestId('contact-submit').click();
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+
+		// Klucz testowy Cloudflare wydaje za każdym razem ten sam token, więc odnowienia nie poznamy po innej wartości.
+		// Formularz czyści pole zaraz po wysyłce, więc „znów niepuste” znaczy, że widżet wydał token od nowa.
 		await expect(
-			page.locator('input[name="cf-turnstile-response"]'),
-			'Widżet nie wydał tokenu. Build testowy ma klucz testowy Cloudflare (scripts/build-testowy.mjs) — uruchom testy przez `npm test`'
+			poleTokenu(page),
+			'Po wysyłce widżet nie wydał nowego tokenu — reset nie zadziałał (druga wiadomość utknęłaby na „Trwa jeszcze weryfikacja…”)'
 		).toHaveValue(/.+/, { timeout: 15_000 });
+
+		// Druga wiadomość, bez odświeżania strony.
+		await wypelnijFormularz(page);
+		await page.getByTestId('contact-submit').click();
+		await expect.poll(() => wyslane.length, { message: 'Druga wiadomość nie wyszła do Formspree' }).toBe(2);
+		for (const [numer, wysylka] of wyslane.entries()) {
+			expect(polaWysylki(wysylka.tresc)['cf-turnstile-response'], `Wysyłka ${numer + 1} bez tokenu Turnstile`).toBeTruthy();
+		}
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+
+		// Widżet jest jeden: nie wyrenderował się drugi raz (samoczynnie i przez formularz).
+		await expect(
+			page.getByTestId('contact-form').locator('input[name="cf-turnstile-response"]'),
+			'Pól z tokenem Turnstile nie jest dokładnie jedno — widżet wyrenderowany podwójnie'
+		).toHaveCount(1);
+		expect(bledyStrony, 'Błędy strony podczas wysyłki z prawdziwym widżetem').toEqual([]);
 	});
 });

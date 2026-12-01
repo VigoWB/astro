@@ -10,9 +10,11 @@
 //
 // Cloudflare Turnstile (ochrona przed botami) włącza się automatycznie, gdy w .env jest
 // ustawione PUBLIC_TURNSTILE_SITE_KEY — bez tej zmiennej widget po prostu się nie pokazuje,
-// a formularz działa tak jak wcześniej. Skrypt Turnstile ładuje się w <head> przez prop
-// `turnstile` przekazany do <Layout> na stronie /kontakt. Weryfikacja tokenu po stronie
-// serwera dzieje się w Formspree (Secret Key ustawiony w ich dashboardzie, nie w tym repo).
+// a formularz działa tak jak wcześniej. Skrypt Turnstile (api.js?render=explicit) ładuje się
+// w <head> przez prop `turnstile` przekazany do <Layout> na stronie /kontakt, ale sam niczego
+// nie renderuje: widżet w kontenerze #kontakt-turnstile renderuje skrypt tego formularza
+// (turnstile.render zwraca identyfikator, którego wymaga odnowienie tokenu — reset). Weryfikacja
+// tokenu po stronie serwera dzieje się w Formspree (Secret Key ustawiony w ich dashboardzie, nie w tym repo).
 
 import siteConfig from "../data/siteConfig.json";
 
@@ -181,12 +183,13 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 	     skrypt przy wysyłce, dzięki temu test sprawdza cały temat; bez JS temat to sam ten tekst. -->
 	<input type="hidden" name="subject" value="Zapytanie o wycenę" />
 
-	<!-- Cloudflare Turnstile — nieinwazyjne sprawdzenie "czy to człowiek". Renderuje się tylko,
-	     gdy PUBLIC_TURNSTILE_SITE_KEY jest ustawione (zob. .env.example). Widget sam wstrzykuje
-	     ukryte pole <input name="cf-turnstile-response">, które trafia do FormData razem
-	     z resztą formularza, bo siedzi w środku <form>. -->
+	<!-- Cloudflare Turnstile — nieinwazyjne sprawdzenie "czy to człowiek". Kontener jest tylko wtedy,
+	     gdy PUBLIC_TURNSTILE_SITE_KEY jest ustawione (zob. .env.example). Bez klasy cf-turnstile: skrypt
+	     Cloudflare ładuje się z render=explicit, więc widżet renderuje skrypt formularza (turnstile.render
+	     w #kontakt-turnstile), a klucz bierze stąd z data-sitekey. Widżet wstrzykuje ukryte pole
+	     <input name="cf-turnstile-response">, które trafia do FormData razem z resztą formularza, bo siedzi w środku <form>. -->
 	{turnstileSiteKey && (
-		<div class="cf-turnstile" data-sitekey={turnstileSiteKey} data-testid="contact-turnstile"></div>
+		<div id="kontakt-turnstile" data-sitekey={turnstileSiteKey} data-testid="contact-turnstile"></div>
 	)}
 
 	<div class="flex flex-col items-start gap-3">
@@ -355,7 +358,12 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 		return !pierwszyBledny;
 	}
 
+	// Rodzaj bieżącego statusu pamiętamy w zmiennej (a nie porównujemy tekstu): po udanej wysyłce zielone
+	// „Dziękuję!” ma zniknąć, gdy klient zaczyna pisać następną wiadomość (nasłuch „input” przy submit niżej).
+	let rodzajStatusu: "wysylanie" | "sukces" | "blad" | "" = "";
+
 	function ustawStatus(tekst: string, rodzaj: "wysylanie" | "sukces" | "blad" | "") {
+		rodzajStatusu = rodzaj;
 		statusFormularza.textContent = tekst;
 		statusFormularza.classList.remove("text-muted", "text-error", "text-success");
 		if (rodzaj === "wysylanie") statusFormularza.classList.add("text-muted");
@@ -364,28 +372,77 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 	}
 
 	// Token Turnstile trafia asynchronicznie do ukrytego pola <input name="cf-turnstile-response">
-	// wewnątrz .cf-turnstile, gdy odwiedzający "przejdzie" weryfikację (zwykle ułamek sekundy,
-	// bez żadnej interakcji przy trybie Managed).
+	// wewnątrz #kontakt-turnstile, gdy odwiedzający "przejdzie" weryfikację (zwykle ułamek sekundy,
+	// bez żadnej interakcji przy trybie Managed). Widżet tworzy to pole także przy render=explicit.
 	function tokenTurnstileGotowy(): boolean {
 		if (!turnstileWlaczony) return true;
 		const pole = formularz.querySelector<HTMLInputElement>('input[name="cf-turnstile-response"]');
 		return Boolean(pole?.value);
 	}
 
-	type TurnstileApi = { reset: (kontener?: string | HTMLElement) => void };
+	// Skrypt Cloudflare ładuje się z render=explicit (Layout.astro), więc widżet renderujemy sami. Tylko wtedy
+	// dostajemy od turnstile.render() identyfikator widżetu, a dokumentacja Cloudflare opisuje reset (i getResponse,
+	// remove) wyłącznie z tym identyfikatorem — przy renderowaniu automatycznym (klasa cf-turnstile) go nie ma.
+	type OpcjeTurnstile = {
+		sitekey: string;
+		callback?: (token: string) => void;
+		"error-callback"?: (kod: string) => void;
+	};
+	type TurnstileApi = {
+		render: (kontener: string, opcje: OpcjeTurnstile) => string | null | undefined;
+		reset: (identyfikator: string) => void;
+	};
 	const pobierzTurnstile = () => (window as unknown as { turnstile?: TurnstileApi }).turnstile;
 
-	// Token Turnstile działa tylko raz — po każdej próbie wysyłki prosimy widżet o nowy.
+	let identyfikatorWidzetu: string | undefined;
+	// Widżet zgłosił błąd (error-callback). Komunikat pokazujemy dopiero przy próbie wysyłki: widżet sam pokazuje
+	// swój błąd i sam ponawia (domyślne retry: „auto”), więc komunikat w chwili błędu tylko by migał.
+	let bladWidzetu = false;
+
+	function wyrenderujTurnstile() {
+		const api = pobierzTurnstile();
+		if (!turnstileWlaczony || !api || identyfikatorWidzetu) return;
+		try {
+			const identyfikator = api.render("#kontakt-turnstile", {
+				sitekey: znajdz("kontakt-turnstile").dataset.sitekey ?? "",
+				callback: () => {
+					bladWidzetu = false;
+				},
+				"error-callback": () => {
+					bladWidzetu = true;
+				},
+			});
+			if (typeof identyfikator === "string" && identyfikator) identyfikatorWidzetu = identyfikator;
+		} catch (przyczyna) {
+			console.warn("ContactForm: nie udało się wyrenderować widżetu Turnstile.", przyczyna);
+		}
+	}
+
+	// Skrypt Cloudflare jest async, więc może wykonać się przed tym skryptem albo po nim: jeśli window.turnstile już
+	// jest, renderujemy od razu, a jeśli nie — po zdarzeniu „load” jego elementu <script>. Bez turnstile.ready()
+	// i parametru onload= w adresie, bez funkcji globalnych (CSP, a skrypt formularza może przyjść po api.js).
+	if (turnstileWlaczony) {
+		if (pobierzTurnstile()) wyrenderujTurnstile();
+		else {
+			document
+				.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/"]')
+				?.addEventListener("load", wyrenderujTurnstile, { once: true });
+		}
+	}
+
+	// Token Turnstile działa tylko raz — po każdej próbie wysyłki prosimy widżet o nowy. Reset tylko z identyfikatorem
+	// z render(): ani z elementem, ani bez argumentu (tak tego nie opisuje dokumentacja Cloudflare).
 	function odnowTurnstile() {
 		if (!turnstileWlaczony) return;
 		const pole = formularz.querySelector<HTMLInputElement>('input[name="cf-turnstile-response"]');
 		if (pole) pole.value = "";
-		pobierzTurnstile()?.reset(formularz.querySelector<HTMLElement>(".cf-turnstile") ?? undefined);
+		bladWidzetu = false;
+		if (identyfikatorWidzetu) pobierzTurnstile()?.reset(identyfikatorWidzetu);
 	}
 
 	// Komunikat po polsku zamiast surowego tekstu z Formspree (który bywa po angielsku).
 	function komunikatBleduHttp(status: number): string {
-		if (status === 429) return "Za dużo prób wysyłki z tego łącza. Odczekaj chwilę i spróbuj ponownie.";
+		if (status === 429) return `Za dużo prób wysyłki z tego łącza. Odczekaj chwilę i spróbuj ponownie albo ${wskazowkaMail}.`;
 		if (status >= 500) return `Usługa formularza chwilowo nie działa. Spróbuj za kilka minut albo ${wskazowkaMail}.`;
 		return `Nie udało się wysłać wiadomości. Sprawdź dane i spróbuj jeszcze raz albo ${wskazowkaMail}.`;
 	}
@@ -416,8 +473,19 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 		};
 	}
 
+	// Własna flaga, bo samo wyłączenie przycisku nie zatrzymuje formularz.requestSubmit() (np. z rozszerzenia
+	// przeglądarki albo menedżera haseł): dwa wywołania dawały dwa zapytania do Formspree.
+	let wysylanieTrwa = false;
+
+	// Zielone „Dziękuję!” znika, gdy klient zaczyna pisać następną wiadomość. Jeden nasłuch na całym formularzu
+	// łapie też listy wyboru i pola szczegółów (zdarzenie „input” wchodzi do góry od każdego pola).
+	formularz.addEventListener("input", () => {
+		if (rodzajStatusu === "sukces") ustawStatus("", "");
+	});
+
 	formularz.addEventListener("submit", async (e) => {
 		e.preventDefault();
+		if (wysylanieTrwa) return;
 
 		if (!walidujCalyFormularz()) {
 			ustawStatus(komunikatPoprawPola, "blad");
@@ -431,16 +499,22 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 		}
 
 		if (!tokenTurnstileGotowy()) {
-			ustawStatus(
-				pobierzTurnstile()
-					? "Trwa jeszcze weryfikacja, że nie jesteś robotem. Odczekaj chwilę i wyślij ponownie."
-					: `Weryfikacja antyspamowa jeszcze się nie wczytała — poczekaj chwilę. Jeśli to się powtarza, wyłącz blokadę reklam dla tej strony i odśwież ją albo ${wskazowkaMail}.`,
-				"blad",
-			);
-			console.warn("ContactForm: brak tokenu Turnstile (widget niegotowy albo niewczytany).");
+			// Trzy różne przyczyny, trzy komunikaty (każdy z adresem e-mail, bo nigdzie indziej na /kontakt/ go nie ma):
+			// skrypt Cloudflare się nie wczytał, widżet zgłosił błąd (albo w ogóle się nie wyrenderował), weryfikacja jeszcze trwa.
+			let komunikat: string;
+			if (!pobierzTurnstile()) {
+				komunikat = `Weryfikacja antyspamowa jeszcze się nie wczytała — poczekaj chwilę. Jeśli to się powtarza, wyłącz blokadę reklam dla tej strony i odśwież ją albo ${wskazowkaMail}.`;
+			} else if (bladWidzetu || !identyfikatorWidzetu) {
+				komunikat = `Weryfikacja antyspamowa nie zadziałała. Spróbuj ponownie za chwilę albo ${wskazowkaMail}.`;
+			} else {
+				komunikat = `Trwa jeszcze weryfikacja, że nie jesteś robotem. Jeśli nad przyciskiem widać pole weryfikacji, zaznacz je i wyślij ponownie albo ${wskazowkaMail}.`;
+			}
+			ustawStatus(komunikat, "blad");
+			console.warn("ContactForm: brak tokenu Turnstile (widget niegotowy, niewczytany albo zgłosił błąd).");
 			return;
 		}
 
+		wysylanieTrwa = true;
 		przycisk.disabled = true;
 		przycisk.textContent = "Wysyłanie...";
 		ustawStatus("Wysyłanie...", "wysylanie");
@@ -455,8 +529,13 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 				if (wartosc) dane.set(pole.name, wartosc);
 				else dane.delete(pole.name);
 			}
-			// Temat maila z imieniem, np. „Zapytanie o wycenę — Jan Kowalski”.
-			dane.set("subject", `${String(dane.get("subject") ?? "Zapytanie o wycenę")} — ${pola.name.input.value.trim()}`);
+			// Temat maila z imieniem, np. „Zapytanie o wycenę — Jan Kowalski”. Formspree podstawia w polu subject
+			// składnię {{ nazwa_pola }}, więc z imienia znikają wszystkie klamry (pojedynczo, a nie parami: usunięcie
+			// pary „{{”/„}}” potrafi skleić nową, np. z „{}}{”). Pole name idzie bez zmian, tak jak je wpisano.
+			// Gdy po tym imię jest puste, temat to sam tekst bazowy (bez „ — ”).
+			const temat = String(dane.get("subject") ?? "Zapytanie o wycenę");
+			const imieDoTematu = pola.name.input.value.replace(/[{}]/g, "").trim();
+			dane.set("subject", imieDoTematu ? `${temat} — ${imieDoTematu}` : temat);
 			const odpowiedz = await fetch(`https://formspree.io/f/${formspreeId}`, {
 				method: "POST",
 				body: dane,
@@ -476,12 +555,13 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 		} catch (blad) {
 			ustawStatus(
 				limitCzasu.przekroczonoCzas(blad)
-					? `Wysyłka trwa zbyt długo. Spróbuj ponownie za chwilę albo ${wskazowkaMail}.`
+					? `Wysyłka trwa zbyt długo i nie wiem, czy wiadomość dotarła. Spróbuj ponownie za chwilę albo ${wskazowkaMail} — gdyby przyszła dwa razy, nic się nie stanie.`
 					: "Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.",
 				"blad",
 			);
 		} finally {
 			limitCzasu.wyczysc();
+			wysylanieTrwa = false;
 			przycisk.disabled = false;
 			przycisk.textContent = tekstPrzycisku;
 			// Wyłączony przycisk traci fokus (trafia na <body>) — osoba z klawiatury albo z czytnikiem ekranu

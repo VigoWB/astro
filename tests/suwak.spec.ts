@@ -142,3 +142,81 @@ test('suwak: czytnik ekranu dostaje opis wartości, a nie samą liczbę', async 
 	await page.keyboard.press('ArrowRight');
 	await expect(suwak).toHaveAttribute('aria-valuetext', '51% zdjęcia przed retuszem, 49% po retuszu');
 });
+
+// Podpowiedź „Przesuń linię, żeby porównać” (data-porownanie-podpowiedz) znika przy pierwszym użyciu suwaka: skrypt dodaje jej
+// klasę opacity-0. Sprawdzamy klasę, a nie widoczność — przejście CSS trwa 300 ms (a przy ograniczonym ruchu go nie ma).
+// Wyrażenie z granicami jest celowe: klasa `motion-safe:transition-opacity` zawiera „opacity”, ale nie jest „opacity-0”.
+const MA_KLASE_OPACITY_0 = /(^|\s)opacity-0(\s|$)/;
+
+async function otworzSuwakZPodpowiedzia(page: Page) {
+	const pomiary = await otworzSuwak(page);
+	const podpowiedz = page.locator('[data-porownanie-podpowiedz]');
+	await expect(podpowiedz, 'Brak podpowiedzi w HTML-u — test niczego by nie sprawdził (PorownanieSuwak.astro)').toHaveCount(1);
+	await expect(podpowiedz, 'Podpowiedź ma być widoczna na starcie, zanim ktoś użyje suwaka').not.toHaveClass(MA_KLASE_OPACITY_0);
+	return { ...pomiary, podpowiedz };
+}
+
+test('suwak: podpowiedź znika po pierwszym użyciu suwaka klawiaturą', async ({ page }) => {
+	const { podpowiedz } = await otworzSuwakZPodpowiedzia(page);
+
+	await page.locator('[data-porownanie-suwak]').focus();
+	await page.keyboard.press('ArrowRight');
+
+	await expect(podpowiedz).toHaveClass(MA_KLASE_OPACITY_0);
+});
+
+test('suwak: podpowiedź znika po pierwszym użyciu suwaka myszą', async ({ page }) => {
+	// Podpowiedź znika już przy samym wciśnięciu przycisku (pointerdown ustawia linię w miejscu kursora), a ruch z wciśniętym
+	// przyciskiem robi to samo — dlatego sprawdzamy całe użycie myszą (wciśnięcie, ruch, puszczenie), a nie sam ruch.
+	const { x, y, podpowiedz } = await otworzSuwakZPodpowiedzia(page);
+
+	await page.mouse.move(x(50), y);
+	await page.mouse.down();
+	await page.mouse.move(x(35), y, { steps: 5 });
+	await page.mouse.up();
+
+	await expect(podpowiedz).toHaveClass(MA_KLASE_OPACITY_0);
+});
+
+declare global {
+	interface Window {
+		idWskaznikaSuwaka?: number;
+	}
+}
+
+test('suwak: przerwany gest (pointercancel) kończy przeciąganie — linia nie jedzie dalej za myszą', async ({ page }) => {
+	// Gdy palec zaczyna przewijać stronę, przeglądarka przejmuje gest: wysyła pointercancel, a wskaźnik przestaje należeć do skryptu.
+	// Suwak ma wtedy zakończyć przeciąganie — inaczej linia jechałaby dalej za palcem, choć strona się przewija.
+	// Odtwarzamy to myszą: pointercancel wysyłamy na kontener ręcznie, a potem ruszamy myszą z wciśniętym przyciskiem.
+	const { x, y } = await otworzSuwak(page);
+	const suwak = page.locator('[data-porownanie-suwak]');
+
+	// Identyfikator wskaźnika odczytujemy z pointerdown (w Chromium mysz zwykle ma 1, ale nie zakładamy tego).
+	await page.evaluate(() => {
+		document.querySelector<HTMLElement>('[data-porownanie]')!.addEventListener('pointerdown', (zdarzenie) => {
+			window.idWskaznikaSuwaka = zdarzenie.pointerId;
+		});
+	});
+
+	// Wciśnięcie na zdjęciu (poza środkiem, żeby ruch było widać): linia skacze do kursora.
+	await page.mouse.move(x(30), y);
+	await page.mouse.down();
+	expect(await pozycjaLinii(page)).toBeCloseTo(30, 0);
+	await expect(suwak).toHaveValue('30');
+
+	const idWskaznika = await page.evaluate(() => window.idWskaznikaSuwaka);
+	expect(idWskaznika, 'Nie odczytałem pointerId z pointerdown — suwak nie dostał wciśnięcia myszą').toBeDefined();
+	await page.evaluate((pointerId) => {
+		document
+			.querySelector('[data-porownanie]')!
+			.dispatchEvent(new PointerEvent('pointercancel', { pointerId, pointerType: 'mouse', bubbles: true }));
+	}, idWskaznika);
+
+	// Przycisk myszy dalej wciśnięty, ale przeciąganie jest już zakończone: linia i wartość suwaka zostają.
+	await page.mouse.move(x(70), y, { steps: 5 });
+	expect(await pozycjaLinii(page), 'Po pointercancel linia dalej jedzie za myszą').toBeCloseTo(30, 0);
+	await expect(suwak).toHaveValue('30');
+
+	await page.mouse.up();
+	expect(await pozycjaLinii(page), 'Puszczenie przycisku po pointercancel przesunęło linię').toBeCloseTo(30, 0);
+});

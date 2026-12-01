@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { experimental_AstroContainer as AstroContainer } from "astro/container";
 import { describe, expect, test } from "vitest";
 import Schema from "../../src/components/Schema.astro";
@@ -14,6 +15,30 @@ function daneJsonLd(html: string): Record<string, unknown>[] {
 	return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 }
 
+// Atrybuty każdego znacznika <meta …> albo <link …> jako obiekt { nazwaAtrybutu: wartość }. Dzięki temu sprawdzenia
+// nie zależą od kolejności atrybutów w komponencie (SEO.astro może ją zmienić, a znacznik dalej będzie poprawny).
+// Ograniczenie: wartości są w postaci z HTML-a, bez zdekodowanych encji (Astro zapisuje & < > " ' jako &amp; &lt; &gt; &quot; &#39;),
+// więc opisy i tytuły używane w tych testach nie mogą zawierać tych pięciu znaków — porównanie byłoby fałszywie czerwone.
+function znaczniki(html: string, nazwa: "meta" | "link"): Record<string, string>[] {
+	return [...html.matchAll(new RegExp(`<${nazwa}\\s+([^>]*?)\\s*/?>`, "g"))].map(([, atrybuty]) =>
+		Object.fromEntries([...atrybuty.matchAll(/([\w:-]+)="([^"]*)"/g)].map(([, klucz, wartosc]) => [klucz, wartosc]))
+	);
+}
+
+/** Wartość `content` jedynego znacznika <meta> o danym `name` albo `property` (brak albo dwa takie znaczniki to błąd). */
+function trescMeta(html: string, klucz: "name" | "property", nazwa: string): string {
+	const trafienia = znaczniki(html, "meta").filter((znacznik) => znacznik[klucz] === nazwa);
+	expect(trafienia, `Ma być dokładnie jeden znacznik <meta ${klucz}="${nazwa}">`).toHaveLength(1);
+	return trafienia[0].content;
+}
+
+/** Adres z jedynego znacznika <link rel="canonical">. */
+function adresKanoniczny(html: string): string {
+	const trafienia = znaczniki(html, "link").filter((znacznik) => znacznik.rel === "canonical");
+	expect(trafienia, 'Ma być dokładnie jeden znacznik <link rel="canonical">').toHaveLength(1);
+	return trafienia[0].href;
+}
+
 describe("SEO.astro", () => {
 	test("noindex tylko na stronie-szkicu (bezIndeksowania)", async () => {
 		const szkic = await wyrenderuj(SEO, { title: "T", description: "O", bezIndeksowania: true }, "https://balansbieli.pl/oferta/");
@@ -26,6 +51,48 @@ describe("SEO.astro", () => {
 		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
 		expect(html).toContain('<link rel="canonical" href="https://balansbieli.pl/galeria/"');
 		expect(html).toContain('content="https://balansbieli.pl/og-default.jpg"');
+	});
+
+	test("język Open Graph to pl_PL, a karta Twittera pokazuje duży obrazek", async () => {
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		expect(trescMeta(html, "property", "og:locale")).toBe("pl_PL");
+		expect(trescMeta(html, "name", "twitter:card")).toBe("summary_large_image");
+	});
+
+	test("meta description to dokładnie opis przekazany do komponentu", async () => {
+		const opis = "Retusz zdjęć produktowych: czyste tło, wierne kolory i szczegóły.";
+		const html = await wyrenderuj(SEO, { title: "T", description: opis }, "https://balansbieli.pl/galeria/");
+		expect(trescMeta(html, "name", "description")).toBe(opis);
+	});
+
+	test("og:url jest równy adresowi kanonicznemu — na zwykłej stronie i z przekazanym canonicalURL", async () => {
+		const zwykla = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		expect(trescMeta(zwykla, "property", "og:url")).toBe(adresKanoniczny(zwykla));
+
+		const zWlasnym = await wyrenderuj(
+			SEO,
+			{ title: "T", description: "O", canonicalURL: "/inna-strona/" },
+			"https://balansbieli.pl/galeria/"
+		);
+		// Własny adres wygrywa z adresem bieżącej strony (inaczej test nie sprawdzałby propa)…
+		expect(adresKanoniczny(zWlasnym)).toBe("https://balansbieli.pl/inna-strona/");
+		// …a og:url idzie za nim.
+		expect(trescMeta(zWlasnym, "property", "og:url")).toBe(adresKanoniczny(zWlasnym));
+	});
+
+	test("theme-color to kolor tła strony: taki sam jak token --color-paper w global.css", async () => {
+		const css = readFileSync(new URL("../../src/styles/global.css", import.meta.url), "utf8");
+		const token = css.match(/--color-paper:\s*(#[0-9a-fA-F]{3,8})\s*;/);
+		expect(
+			token,
+			"Nie znalazłem tokenu --color-paper w src/styles/global.css (oczekuję zapisu `--color-paper: #rrggbb;`) — popraw wyrażenie w tym teście"
+		).not.toBeNull();
+
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		expect(
+			trescMeta(html, "name", "theme-color").toLowerCase(),
+			"theme-color w SEO.astro nie zgadza się z tokenem --color-paper z global.css — kolor tła wpisany na sztywno w SEO.astro musi iść za tokenem (przepis „Zmiana kolorów” w .claude/rules/przepisy.md)"
+		).toBe(token?.[1].toLowerCase());
 	});
 });
 
@@ -70,5 +137,44 @@ describe("Schema.astro", () => {
 		const html = await wyrenderuj(Schema, {}, "https://balansbieli.pl/");
 		const typy = daneJsonLd(html).map((dane) => dane["@type"]);
 		expect(typy).toEqual(["Person", "ProfessionalService", "WebSite"]);
+	});
+
+	test("ImageObject ma wymiary zdjęcia, gdy są znane, a bez wymiarów nie ma pól width i height", async () => {
+		const html = await wyrenderuj(
+			Schema,
+			{
+				zdjecia: [
+					{ po: { src: "/_astro/z-wymiarami.webp", width: 1920, height: 1280 }, opis: "Z wymiarami" },
+					{ po: { src: "/_astro/bez-wymiarow.webp" }, opis: "Bez wymiarów" },
+				],
+			},
+			"https://balansbieli.pl/galeria/"
+		);
+		const galeria = daneJsonLd(html).find((dane) => dane["@type"] === "ImageGallery") as { image: Record<string, unknown>[] };
+		const [zWymiarami, bezWymiarow] = galeria.image;
+		expect(zWymiarami).toMatchObject({ width: 1920, height: 1280 });
+		expect(bezWymiarow).not.toHaveProperty("width");
+		expect(bezWymiarow).not.toHaveProperty("height");
+	});
+
+	test("BreadcrumbList: pozycje numerowane od 1, nazwy z propsów, adresy pełne w domenie strony", async () => {
+		const html = await wyrenderuj(
+			Schema,
+			{
+				breadcrumbs: [
+					{ name: "Strona główna", url: "/" },
+					{ name: "Galeria", url: "/galeria/" },
+				],
+			},
+			"https://balansbieli.pl/galeria/"
+		);
+		const lista = daneJsonLd(html).find((dane) => dane["@type"] === "BreadcrumbList") as { itemListElement: Record<string, unknown>[] };
+		expect(lista, "Brak BreadcrumbList w danych strukturalnych").toBeDefined();
+		expect(lista.itemListElement).toHaveLength(2);
+		// toMatchObject na tablicy sprawdza też kolejność pozycji.
+		expect(lista.itemListElement).toMatchObject([
+			{ "@type": "ListItem", position: 1, name: "Strona główna", item: "https://balansbieli.pl/" },
+			{ "@type": "ListItem", position: 2, name: "Galeria", item: "https://balansbieli.pl/galeria/" },
+		]);
 	});
 });

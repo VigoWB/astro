@@ -160,11 +160,13 @@ test('CSP: strona główna – suwak przed-po i lightbox wybranych prac – brak
 	await expect(suwak, 'Dane testowe (tests/dane/galeria.json) mają parę do suwaka — bez niej porównanie na stronie głównej nie jest sprawdzane').toHaveCount(1);
 	await suwak.fill('80');
 
-	const karta = page.getByTestId('gallery-item').first();
-	if ((await karta.count()) > 0) {
-		await karta.click();
-		await expect(page.locator('#lightbox-img')).toBeVisible();
-	}
+	const karty = page.getByTestId('gallery-item');
+	expect(
+		await karty.count(),
+		'Brak kart zdjęć na stronie głównej — dane testowe (tests/dane/galeria.json) mają zdjęcia wyróżnione, więc sekcja „Wybrane prace” musi je pokazać; bez nich lightbox nie jest sprawdzany'
+	).toBeGreaterThan(0);
+	await karty.first().click();
+	await expect(page.locator('#lightbox-img')).toBeVisible();
 
 	await sprawdzBrakNaruszen(page, 'strona główna z porównaniem i lightboksem');
 });
@@ -173,25 +175,32 @@ test('CSP: galeria – filtr, "Załaduj więcej", lightbox z "Pokaż przed" i pr
 	await page.goto('/galeria/', { waitUntil: 'load' });
 
 	const kategoria = page.getByTestId('gallery-filters').getByRole('button').nth(1);
-	if ((await kategoria.count()) > 0) {
-		await kategoria.click();
-		await page.locator('[data-filter="Wszystkie"]').click();
-		// Zmiana filtra idzie płynnym przejściem — nowy stan (i przycisk niżej) jest chwilę po kliknięciu.
-		await expect(page.locator('[data-filter="Wszystkie"]')).toHaveAttribute('aria-pressed', 'true');
-	}
+	await expect(
+		kategoria,
+		'Brak drugiego przycisku filtra w galerii — dane testowe mają więcej niż jedną kategorię, a bez niej filtr nie jest sprawdzany'
+	).toHaveCount(1);
+	await kategoria.click();
+	await page.locator('[data-filter="Wszystkie"]').click();
+	// Zmiana filtra idzie płynnym przejściem — nowy stan (i przycisk niżej) jest chwilę po kliknięciu.
+	await expect(page.locator('[data-filter="Wszystkie"]')).toHaveAttribute('aria-pressed', 'true');
+
 	const zaladujWiecej = page.getByTestId('load-more-btn');
-	if (await zaladujWiecej.isVisible()) {
-		await zaladujWiecej.click();
-	}
+	await expect(
+		zaladujWiecej,
+		'Brak widocznego przycisku „Załaduj więcej” — dane testowe mają ponad 8 zdjęć, więc po filtrze „Wszystkie” musi być widoczny; bez niego jego obsługa nie jest sprawdzana'
+	).toBeVisible();
+	await zaladujWiecej.click();
 
 	const karta = page.getByTestId('gallery-item').first();
 	await karta.click();
 	await expect(page.locator('#lightbox-img')).toBeVisible();
-	if (await karta.getAttribute('data-przed')) {
-		const przelacznik = page.getByTestId('lightbox-przelacznik');
-		await przelacznik.click();
-		await expect(przelacznik).toHaveAttribute('aria-pressed', 'true');
-	}
+	await expect(
+		karta,
+		'Pierwsza karta galerii nie ma wersji „przed” (puste data-przed) — dane testowe mają pierwsze zdjęcie z „przed”; bez niej przełącznik w lightboksie nie jest sprawdzany'
+	).toHaveAttribute('data-przed', /.+/);
+	const przelacznik = page.getByTestId('lightbox-przelacznik');
+	await przelacznik.click();
+	await expect(przelacznik).toHaveAttribute('aria-pressed', 'true');
 	// Następne zdjęcie (i wczytanie kolejnego z wyprzedzeniem).
 	await page.keyboard.press('ArrowRight');
 

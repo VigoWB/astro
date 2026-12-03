@@ -11,6 +11,16 @@ paths:
 Dawna sekcja 6 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`, `tests/`, `scripts/` albo `public/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 ```
+AGENTS.md                  zasady dla wykonawcy (Claude Code czyta go sam); README.md — opis projektu i komendy
+astro.config.mjs           konfiguracja Astro: PUBLIC_R2_URL → image.remotePatterns, sprawdzanie zmiennych, sitemapa (STRONY_POZA_SITEMAPA)
+package.json, package-lock.json   zależności i skrypty npm (instalacja tylko `npm ci`)
+tsconfig.json              TypeScript strict
+playwright.config.ts       testy e2e (*.spec.ts) na buildzie testowym, podgląd na porcie 4323
+lighthouserc.json          strony i progi Lighthouse w CI (wydajność ≥ 90, dostępność = 100)
+.node-version              wersja Node dla CI i Cloudflare Pages
+.env.example               wzór zmiennych (prawdziwy .env tylko u Wiktora)
+.gitignore                 pliki poza gitem: m.in. .env, images/, data/*.db, dist/, dist-testy/, opis-pr.md, .claude/settings.local.json
+.vscode/                   polecane rozszerzenie Astro i konfiguracja uruchamiania dla VS Code
 .claude/skills/            skille Astro: docs-lookup, astro-best-practices, create-component (sekcja 11)
 .claude/rules/             7 plików reguł (konwencje kodu, struktura, testy, przepisy, elementy strony, zdjęcia, funkcje AI), każdy wczytywany przy pracy na pasujących plikach (`paths` na górze pliku)
 .github/workflows/ci.yml   etapy po kolei: typy i testy jednostkowe → testy integracyjne → testy e2e → build + Lighthouse → „Wynik” (wymagany do scalenia PR)
@@ -18,7 +28,7 @@ Dawna sekcja 6 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zm
 .github/dependabot.yml     cotygodniowe PR-y z aktualizacjami npm i akcji GitHuba
 public/
   _headers                 nagłówki HTTP Cloudflare (komentarze TYLKO przez "#")
-  fonts/                   podzbiór Noto Sans (2 pliki .woff2) — patrz global.css i sekcja 10
+  fonts/                   podzbiór Noto Sans (2 pliki .woff2) — patrz global.css i przepis „Brakujący znak w czcionce” (przepisy.md)
   sw.js                    service worker (offline), ma ręczną listę stron
   manifest.webmanifest, offline.html + offline.css, ikony, og-default.jpg, robots.txt
   favicon.svg, icon-*.png, og-default.jpg   przygotowuje Claude z logo — nie edytuj ręcznie
@@ -27,7 +37,7 @@ scripts/
   sync-images-funkcje.mjs   czyste funkcje sync-images (nazwy par, klucze R2, opcje, numery, czyszczenie plików do R2 z porównaniem pikseli, galeria.json ↔ baza) — bez skutków przy imporcie, z testami Vitesta
   sprawdz-czyszczenie.mjs   tylko odczyt: co czyszczenie zostawi w zdjęciach z images/ (uruchamia Wiktor przed --podmien; logika w sync-images-funkcje.mjs)
   build-testowy.mjs        build na danych testowych do dist-testy/ (atrapa R2, tests/dane/galeria.json) — dla npm test
-  start-preview-if-needed.mjs  uruchamia podgląd builda testowego dla testów, port 4323 (Node, dziala tez na Windows)
+  start-preview-if-needed.mjs  uruchamia podgląd builda testowego dla testów, port 4323 (Node, działa też na Windowsie)
 src/
   assets/moje-zdjecie.jpg  zdjęcie profilowe (o-mnie.astro i Schema.astro)
   assets/logo.svg          logo: nagłówek (Header.astro), stopka (Footer.astro) i znak wodny (sync-images.mjs)
@@ -40,7 +50,7 @@ src/
     PorownanieSuwak.astro  suwak przed/po (albo zastępczy przełącznik) na pierwszym ekranie /
     ContactForm.astro      formularz Formspree + walidacja + Turnstile
     NajczestszePytania.astro  lista najczęstszych pytań na /faq/ (treść pytań jest tutaj)
-    ui/Container.astro     tylko max-w-240 mx-auto px-4
+    ui/Container.astro     tylko w-full max-w-240 mx-auto px-4
     ui/Karta.astro         kafelek zdjęcia w galerii
     ui/Pytanie.astro       jedno rozwijane pytanie (<details>, bez JS), odpowiedź w slocie
   data/
@@ -56,14 +66,14 @@ src/
   env.d.ts                 typy zmiennych środowiskowych
   layouts/Layout.astro, ArticleLayout.astro
   pages/index.astro, galeria.astro, kontakt.astro, faq.astro, o-mnie.astro, 404.astro
-  pages/oferta.astro       szkic oferty — UKRYTY do czasu cen (sekcja 10, „Ukryta podstrona”)
-  pages/polityka-prywatnosci.md  polityka prywatności (ArticleLayout) — to strona: zmiana = testy (sekcja 3, krok 2)
+  pages/oferta.astro       szkic oferty — UKRYTY do czasu cen (przepis „Ukryta podstrona” w przepisy.md)
+  pages/polityka-prywatnosci.md  polityka prywatności (ArticleLayout) — to strona: zmiana = testy (AGENTS.md, sekcja 3, krok 2)
   styles/global.css        Tailwind v4, @theme (kolory), font Noto Sans
-tests/404.spec.ts, a11y.spec.ts, csp.spec.ts, dane-testowe.spec.ts, galeria.spec.ts, kontakt.spec.ts, naglowek.spec.ts, oferta.spec.ts, offline.spec.ts, pytania.spec.ts, sitemapa.spec.ts, suwak.spec.ts; pomocnicze.ts (funkcje dla testów i `test` z automatyczną atrapą statystyk Cloudflare)
-tests/strony.ts            wspólna lista stron STRONY — bez importów, czytają ją i Vitest, i Playwright (przez pomocnicze.ts)
+tests/404.spec.ts, a11y.spec.ts, csp.spec.ts, dane-testowe.spec.ts, galeria.spec.ts, kontakt.spec.ts, naglowek.spec.ts, oferta.spec.ts, offline.spec.ts, pytania.spec.ts, seo.spec.ts, sitemapa.spec.ts, suwak.spec.ts; pomocnicze.ts (funkcje dla testów i `test` z automatyczną atrapą statystyk Cloudflare)
+tests/strony.ts            wspólna lista stron STRONY i STRONA_POZA_PAMIECIA (strona tylko z buildu testowego) — bez importów, czytają ją i Vitest, i Playwright (przez pomocnicze.ts)
 tests/dane/galeria.json    dane testowe galerii (edytowane ręcznie) — z nich powstaje strona do testów
 tests/piexifjs.d.ts   typy dla piexifjs (paczka ich nie ma) — tylko dla testu EXIF-u
-tests/jednostkowe/         testy jednostkowe Vitesta (*.test.ts): kategorie.test.ts, nawigacja.test.ts, odmiana.test.ts, strony.test.ts (public/sw.js i lighthouserc.json zgodne z listą STRONY), sync-images.test.ts
+tests/jednostkowe/         testy jednostkowe Vitesta (*.test.ts): dane-galerii.test.ts (oba galeria.json mają te same pola), exif.test.ts, kategorie.test.ts, nawigacja.test.ts, odmiana.test.ts, stronaGlowna.test.ts, strony.test.ts (public/sw.js i lighthouserc.json zgodne z listą STRONY), sync-images.test.ts, zapytanie.test.ts
 tests/integracyjne/        testy integracyjne Vitesta (*.test.ts): galeria.test.ts (src/lib/galeria.ts z atrapą R2), porownanie-suwak.test.ts, seo-i-schema.test.ts, sync-images.test.ts
 vitest.config.ts           konfiguracja Vitesta: dwa projekty, „jednostkowe” i „integracyjne”
 images/, data/galeria.db   TYLKO na moim komputerze, poza gitem

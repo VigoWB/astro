@@ -5,7 +5,7 @@
    pełnego pakietu @fontsource-variable/noto-sans (8 skryptów, ~270 KB razem).
    "latin" pokrywa zwykłą łacinę + interpunkcję, "polskie-znaki" dokłada tylko
    ą ć ę ł ń ś ź ż (+ wielkie litery) — resztę polskich znaków (np. ó) ma już plik
-   "latin". Nowy, nietypowy znak w treści? Patrz AGENTS.md, sekcja 10. */
+   "latin". Nowy, nietypowy znak w treści? Patrz .claude/rules/przepisy.md, „Brakujący znak w czcionce”. */
 @font-face {
 	font-family: "Noto Sans Variable";
 	font-style: normal;
@@ -33,7 +33,7 @@
    zwykły tekst trzymamy co najmniej 7:1 — na matowych i źle skalibrowanych ekranach
    oraz przy cieńszym renderowaniu czcionek na Macu 5,7:1 wyglądało blado).
    Przy zmianie koloru: te same wartości są też w public/offline.css,
-   public/manifest.webmanifest i SEO.astro (theme-color) — patrz AGENTS.md, sekcja 10. */
+   public/manifest.webmanifest i SEO.astro (theme-color) — patrz .claude/rules/przepisy.md, „Zmiana kolorów”. */
 @theme {
   --color-paper: #f6f6f3;          /* TŁO strony */
   --color-ink: #072918;            /* TEKST — ciemna zieleń (14,48:1 na paper); też linki, fokus, napis na przycisku */

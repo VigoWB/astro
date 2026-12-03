@@ -12,8 +12,8 @@ Najpierw obowiązują `AGENTS.md` i `.claude/rules/konwencje-kodu.md` — gdy te
 - Tylko komponenty `.astro`, bez React i Vue — krok 4 (wyspy, `client:*`) nie dotyczy projektu. Zachowanie w przeglądarce to `<script>` w tym samym pliku `.astro`, a wartości z `---` trafiają do skryptu przez atrybuty `data-*`.
 - Zamiast `<style>` z przykładu — klasy Tailwind v4 i tokeny z `@theme`; `<style>` tylko na to, czego nie da się zrobić klasami.
 - Nazwy plików, propsów i zmiennych po polsku, bez polskich znaków (np. `Karta.astro`, `pokazFiltry`). `src/components/ui/` to proste komponenty wizualne, `src/components/` — komponenty z logiką.
-- Nowa podstrona: przepis „Nowa podstrona” w `AGENTS.md`, sekcja 10.
-- Testy: zachowanie w przeglądarce = test Playwrighta, nowa logika w `src/lib/` albo `src/data/` = test Vitesta (`AGENTS.md`, sekcja 7, „Poziomy testów”).
+- Nowa podstrona: przepis „Nowa podstrona” w `.claude/rules/przepisy.md`.
+- Testy: zachowanie w przeglądarce = test Playwrighta, nowa logika w `src/lib/` albo `src/data/` = test Vitesta (`.claude/rules/testy.md`, „Poziomy testów”).
 
 Use this skill when scaffolding a new Astro component, page, layout, or route from a feature request, design, or static markup.
 

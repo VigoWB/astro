@@ -8,7 +8,7 @@ paths:
 Dawna sekcja 8 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 **TypeScript**
-- Każdy komponent ma `interface Props` w tym samym pliku, a `Astro.props` jest destrukturyzowane z domyślnymi wartościami.
+- Każdy komponent i layout, który przyjmuje propsy, ma `interface Props` w tym samym pliku, a `Astro.props` jest destrukturyzowane z domyślnymi wartościami.
 - Żadnego `any`. W skryptach przeglądarki stosuj rzutowania typu `as HTMLImageElement`.
 
 **Komponenty i importy**
@@ -16,6 +16,8 @@ Dawna sekcja 8 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zm
 - Ścieżki względne (`../components/...`), bez aliasu `@/`.
 - `ui/` to proste komponenty wizualne, `components/` to komponenty z logiką.
 - `<script>` zostaje w tym samym pliku `.astro`.
+- Nowe nazwy (zmienne, funkcje, propsy, pliki komponentów, klucze w JSON) po polsku, bez polskich znaków (np. `pokazMiniature`, `Karta.astro`); istniejących nazw nie zmieniasz przy okazji.
+- Atrybut `data-*`, którego sama obecność coś znaczy (skrypt sprawdza `hasAttribute`, CSS albo Tailwind wybiera `[data-…]` / `group-data-*`), wstawiaj z wartością albo z `undefined` — nigdy z `false`: Astro zapisuje `data-x={false}` jako `data-x="false"`, więc atrybut i tak jest na stronie.
 
 **Style**
 - Tylko klasy Tailwind v4 i tokeny z `@theme`: `paper`, `ink`, `przycisk`, `przycisk-hover`, `muted`, `line`, `blok`, `blok-tekst`, `cien`, `error`, `success`. Paleta ma cztery role: tło `paper`, tekst `ink`, akcent `przycisk` (szałwia), tekst na akcencie `ink` — nie dodawaj nowej zieleni ani jaśniejszego wariantu akcentu do tła; nowy kolor tylko po decyzji Wiktora. Do czego który:
@@ -26,7 +28,7 @@ Dawna sekcja 8 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zm
   - ciemny blok tylko w stopce: `bg-blok`, w środku `text-paper` (nagłówki, linki), `text-blok-tekst` (zwykły tekst), akcent `przycisk`;
   - nakładki na zdjęciach, tło lightboxa i ramki zdjęć: `cien` (np. `bg-cien/90`), nigdy `ink` — `ink` jest zielony i barwiłby zdjęcia. Biały napis na zdjęciu (etykiety „Przed” / „Po”, przycisk „Pokaż przed”) stoi na co najmniej `bg-cien/75` (biały tekst 7,49:1 na białym zdjęciu; /70 to 6,24:1) — przy jaśniejszej nakładce na białym zdjęciu kontrast spada poniżej 7:1. Przyciski z samą ikoną na zdjęciu albo w podglądzie (×, strzałki) mogą zostać na `bg-cien/70` — dla grafiki wystarcza 3:1.
 - Zaokrąglenia tylko z trzech stopni (`--radius-*` w `@theme`): `rounded-lg` (12 px) — duże powierzchnie: kafelki i sekcje z obwódką, suwak przed/po; `rounded-md` (8 px) — przyciski (także ikonowe w lightboksie), pola formularza, filtry, miniatury; `rounded-sm` (4 px) — małe elementy: etykiety na zdjęciach, obwódka fokusu wokół logo. `rounded-full` tylko dla prawdziwych kół (zdjęcie na „O mnie”, uchwyt suwaka, numery kroków, kropki). Innych (`rounded-xl`, `rounded-xs`, `rounded-[…]`) nie używaj — reszta skali jest wyłączona i nic by nie zrobiła. Przyciski stojące obok siebie mają tę samą wysokość: jeśli jeden ma obwódkę (`border-2`), drugi też (w kolorze swojego tła) i oba `py-2.5`; przycisk bez obwódki ma `py-3`.
-- Bez stylów wklejonych w HTML — żadnego `style="..."` w HTML, `<noscript><style>` ani `setAttribute('style', …)` — blokuje je Content-Security-Policy (`AGENTS.md`, sekcja 11, pułapka 7). Ze skryptu wolno tylko przez `element.style.nazwa = …` (tak działa `transform` w nagłówku i opóźnienie animacji w galerii). Blok `<style>` w komponencie `.astro` jest dozwolony na to, czego nie da się zrobić klasami (np. zmienne `--tw-prose-*` w `ArticleLayout.astro`, kreski hamburgera w `Header.astro`): Astro przenosi go do pliku CSS (`build.inlineStylesheets: 'never'`), więc CSP go nie blokuje. Nie powtarzaj w nim tego, co robią klasy: zwykły CSS z `<style>` wygrywa z klasami Tailwinda i po cichu je wyłącza.
+- Bez stylów wklejonych w HTML — żadnego `style="..."` w HTML, `<noscript><style>` ani `setAttribute('style', …)` — blokuje je Content-Security-Policy (`AGENTS.md`, sekcja 11, pułapka 7). Ze skryptu wolno tylko przez `element.style.nazwa = …` (tak działa położenie linii i `clip-path` w suwaku przed/po oraz opóźnienie animacji w galerii). Blok `<style>` w komponencie `.astro` jest dozwolony na to, czego nie da się zrobić klasami (np. zmienne `--tw-prose-*` w `ArticleLayout.astro`, kreski hamburgera w `Header.astro`): Astro przenosi go do pliku CSS (`build.inlineStylesheets: 'never'`), więc CSP go nie blokuje. Nie powtarzaj w nim tego, co robią klasy: zwykły CSS z `<style>` wygrywa z klasami Tailwinda i po cichu je wyłącza.
 - Podejście mobile-first: bazowe klasy są dla telefonu, a `md:`, `lg:` dla większych ekranów.
 
 **Dostępność (obowiązkowo, testy to sprawdzają)**

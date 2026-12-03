@@ -12,8 +12,9 @@ import sitemap from '@astrojs/sitemap';
 // więc wczytujemy je ręcznie. Chodzi o PUBLIC_R2_URL — adres, pod którym
 // leżą zdjęcia. Astro musi znać ten adres, żeby pozwolić sobie pobierać
 // stamtąd zdjęcia i robić z nich miniatury podczas budowania strony.
-// Gdy zmienisz adres (np. na własną subdomenę), wystarczy podmienić
-// samą zmienną PUBLIC_R2_URL — tutaj nic nie trzeba poprawiać.
+// Gdy zmienisz adres (np. na własną subdomenę), w kodzie nic nie trzeba poprawiać —
+// nową wartość PUBLIC_R2_URL wpisuje się w .env, w zmiennych Cloudflare Pages,
+// w sekrecie GitHub Actions i w sekrecie Dependabota.
 const env = loadEnv(process.env.NODE_ENV ?? 'production', process.cwd(), '');
 // Literówka w adresie (np. brak "https://") nie może wywalać całego configu
 // tajemniczym "Invalid URL" — czytelny komunikat daje sprawdzZmienneSrodowiskowe().
@@ -153,7 +154,7 @@ async function obrazyGaleriiDlaSitemapy() {
 }
 
 // Strony-szkice, których jeszcze nie pokazujemy (mają też noindex i nie ma do nich linków):
-// nie trafiają do sitemapy. Strona gotowa = usuń ją z tej listy (AGENTS.md, sekcja 10, „Ukryta podstrona”).
+// nie trafiają do sitemapy. Strona gotowa = usuń ją z tej listy (.claude/rules/przepisy.md, „Ukryta podstrona”).
 export const STRONY_POZA_SITEMAPA = ['/oferta/'];
 
 export default defineConfig({

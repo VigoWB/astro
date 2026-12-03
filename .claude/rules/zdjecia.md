@@ -2,6 +2,9 @@
 paths:
   - "scripts/**"
   - "src/lib/galeria.ts"
+  - "src/lib/stronaGlowna.ts"
+  - "src/lib/exif.ts"
+  - "src/lib/zapytanie.ts"
   - "src/data/**"
   - "src/components/Galeria.astro"
   - "src/components/PorownanieSuwak.astro"
@@ -13,6 +16,10 @@ paths:
   - "tests/**/sync-images*"
   - "tests/integracyjne/galeria.test.ts"
   - "tests/integracyjne/porownanie-suwak.test.ts"
+  - "tests/jednostkowe/stronaGlowna.test.ts"
+  - "tests/jednostkowe/exif.test.ts"
+  - "tests/jednostkowe/zapytanie.test.ts"
+  - "tests/jednostkowe/dane-galerii.test.ts"
   - "tests/galeria.spec.ts"
   - "tests/suwak.spec.ts"
   - "tests/dane-testowe.spec.ts"
@@ -21,7 +28,7 @@ paths:
 
 # Przepływ zdjęć — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 7 `AGENTS.md` (część o zdjęciach: schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik zdjęć: skrypty w `scripts/`, `src/lib/galeria.ts`, dane w `src/data/`, komponenty galerii i suwaka, strony `/` i `/galeria`, `astro.config.mjs`, dane testowe w `tests/dane/` albo testy zdjęć i `sync-images`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 7 `AGENTS.md` (część o zdjęciach: schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik zdjęć: skrypty w `scripts/`, `src/lib/galeria.ts`, logikę strony głównej, podpisu EXIF i linku „Zapytaj o podobny retusz” w `src/lib/`, dane w `src/data/`, komponenty galerii i suwaka, strony `/` i `/galeria`, `astro.config.mjs`, dane testowe w `tests/dane/` albo testy zdjęć i `sync-images`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 ```
 images/październik_26_EDYCJA_DSC7102.jpg (+ opcjonalnie październik_26_PRZED_DSC7102.jpg — PRZED w miejscu EDYCJA;
@@ -44,6 +51,6 @@ images/październik_26_EDYCJA_DSC7102.jpg (+ opcjonalnie październik_26_PRZED_D
 - `--usun` i `--podmien` zmieniają R2 od razu, a `galeria.json` na `main` dopiero po scaleniu PR-a ze zdjęciami (decyzja Wiktora 1.12: tylko ostrzeżenie, bez zmiany przepływu). W tym czasie każdy prawdziwy build z `main` — CI innych PR-ów i Dependabota, poniedziałkowy przebieg CI, ponowne wdrożenie w Cloudflare — po `--usun` pada na brakującym pliku w R2, a po `--podmien` bierze nową treść ze starymi wymiarami i EXIF-em. Skrypt ostrzega o tym na końcu obu trybów (`ostrzezenieOScaleniu()`), a ściąga i `AGENTS.md` (sekcja 10) każą scalić taki PR przed wszystkimi innymi. Listę kluczy kasowanych przez `--usun` (oryginały i kopie ze znakiem) daje `kluczeDoUsuniecia()` z testem — bez kopii `znak/…` w publicznym buckecie zostałyby zdjęcia z usuniętej pracy.
 
 - Komponenty zawsze opierają się na `galeria.json`, nigdy na bazie SQLite.
-- `astro.config.mjs` buduje `image.remotePatterns` z `PUBLIC_R2_URL`. Przy zmianie domeny zdjęć zmienia się tylko zmienną.
+- `astro.config.mjs` buduje `image.remotePatterns` z `PUBLIC_R2_URL`. Przy zmianie domeny zdjęć kod się nie zmienia — tylko wartość `PUBLIC_R2_URL` w czterech miejscach po stronie Wiktora: `.env`, zmienne Cloudflare Pages, sekret GitHub Actions i sekret Dependabota (przepis „Nowa zmienna środowiskowa” w `przepisy.md`).
 - EXIF czytany jest z pliku „przed” (oryginał z aparatu), jeśli taki istnieje; pola, których tam brakuje, skrypt uzupełnia z pliku „po” (`pobierzExifZPary()`).
-- Pola `wyroznione` i `paraSuwaka` (ustawia `npm run sync-images -- --wyroznij`) sterują stroną główną: `wyroznione` — sekcja "Wybrane prace", `paraSuwaka` — jedna para do suwaka na pierwszym ekranie. Brak oznaczeń nie przerywa builda — `index.astro` dobiera zastępcze zdjęcia i loguje ostrzeżenie (patrz sekcja 9).
+- Pola `wyroznione` i `paraSuwaka` (ustawia `npm run sync-images -- --wyroznij`) sterują stroną główną: `wyroznione` — sekcja "Wybrane prace", `paraSuwaka` — jedna para do suwaka na pierwszym ekranie. Brak oznaczeń nie przerywa builda — `wybierzBohatera()` i `wybierzWyroznione()` w `src/lib/stronaGlowna.ts` dobierają zastępcze zdjęcia i logują ostrzeżenie (`elementy-strony.md`, „index.astro”).

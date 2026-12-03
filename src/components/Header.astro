@@ -77,11 +77,13 @@ const currentPath = Astro.url.pathname;
 		</Container>
 
 		<!-- Rozwijane menu mobilne. Leży w pasku, więc otwiera się tuż pod nim
-		     przy każdej wysokości paska (96 i 60 px). "md:hidden" zostaje na stałe
-		     w klasach — nawet gdyby JS nie zdążył zamknąć menu przy zmianie szerokości
+		     przy każdej wysokości paska (96 i 60 px): nad treścią (absolute, nie przesuwa strony),
+		     z-50 nad nagłówkiem. top-[calc(100%+1px)]: 100% to wysokość paska bez jego dolnej kreski
+		     (border-b) — bez +1px menu zasłoniłoby kreskę oddzielającą je od paska.
+		     "md:hidden" zostaje na stałe w klasach — nawet gdyby JS nie zdążył zamknąć menu przy zmianie szerokości
 		     okna, na większym ekranie i tak się nie pokaże. Hamburger ma noscript:hidden: bez JavaScriptu
 		     menu by się nie otworzyło, a nawigację na telefonie daje wtedy stopka (te same linki z nav.ts). -->
-		<div id="menu-mobilne" class="hidden md:hidden border-b border-line bg-paper">
+		<div id="menu-mobilne" class="hidden md:hidden absolute inset-x-0 top-[calc(100%+1px)] z-50 border-b border-line bg-paper">
 			<nav aria-label="Nawigacja mobilna">
 				<Container>
 					<ul class="flex flex-col py-2">
@@ -146,17 +148,6 @@ const currentPath = Astro.url.pathname;
 			transition: none;
 		}
 	}
-
-	/* Menu mobilne nad treścią (nie przesuwa strony), tuż pod paskiem.
-	   +1px: 100% to wysokość paska bez jego dolnej kreski (border-b) — bez tego
-	   menu zasłoniłoby kreskę oddzielającą je od paska. */
-	#menu-mobilne {
-		position: absolute;
-		top: calc(100% + 1px);
-		left: 0;
-		right: 0;
-		z-index: 50;
-	}
 </style>
 
 <script>
@@ -209,10 +200,11 @@ const currentPath = Astro.url.pathname;
 			document.addEventListener("keydown", handleMenuFocusTrap);
 		}
 
-		const zamknijMenu = () => {
-			// Escape i zmiana szerokości okna wołają tę funkcję zawsze — przy zamkniętym
-			// menu nic nie robimy (inaczej Escape w dowolnym miejscu strony kradłby fokus).
-			if (przyciskMenu.getAttribute("aria-expanded") !== "true") return;
+		// Samo schowanie menu, bez ruszania fokusu. Escape i zmiana szerokości okna wołają je zawsze —
+		// przy zamkniętym menu nic nie robimy i zwracamy false (inaczej Escape w dowolnym miejscu
+		// strony kradłby fokus).
+		const schowajMenu = (): boolean => {
+			if (przyciskMenu.getAttribute("aria-expanded") !== "true") return false;
 
 			przyciskMenu.setAttribute("aria-expanded", "false");
 			menuMobilne.classList.add("hidden");
@@ -220,10 +212,14 @@ const currentPath = Astro.url.pathname;
 
 			// Usuń focus trap
 			document.removeEventListener("keydown", handleMenuFocusTrap);
+			return true;
+		};
 
-			// Fokus zawsze wraca na przycisk hamburgera
-			przyciskMenu.focus();
-		}
+		// Zamknięcie przez użytkownika (przycisk, link, tło, Escape): fokus wraca na przycisk hamburgera.
+		// Bez parametrów — jest podpięta wprost jako obsługa click, więc dostaje Event.
+		const zamknijMenu = () => {
+			if (schowajMenu()) przyciskMenu.focus();
+		};
 
 		przyciskMenu.addEventListener("click", () => {
 			if (przyciskMenu.getAttribute("aria-expanded") === "true") {
@@ -247,9 +243,15 @@ const currentPath = Astro.url.pathname;
 		});
 
 		// Gdyby ktoś rozszerzył okno powyżej breakpointu md przy otwartym
-		// menu (np. obrót tabletu) — zresetuj stan przycisku i menu.
+		// menu (np. obrót tabletu) — zresetuj stan przycisku i menu. Fokus nie idzie na przycisk,
+		// bo od md jest schowany (md:hidden); jeśli przy zamykaniu otwartego menu fokus był na przycisku
+		// albo w menu (oba właśnie znikają), zdejmujemy go, żeby nie został na niewidocznym elemencie.
+		// Fokus gdzie indziej zostaje, a przy już zamkniętym menu skrypt niczego nie rusza.
 		window.matchMedia("(min-width: 48rem)").addEventListener("change", (e) => {
-			if (e.matches) zamknijMenu();
+			if (!e.matches) return;
+			const aktywny = document.activeElement;
+			const fokusNaZnikajacym = aktywny === przyciskMenu || menuMobilne.contains(aktywny);
+			if (schowajMenu() && fokusNaZnikajacym) (aktywny as HTMLElement).blur();
 		});
 
 		// Focus trap dla menu mobilnego: Tab krąży po przycisku menu i wszystkich linkach.

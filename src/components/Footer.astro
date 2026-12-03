@@ -3,13 +3,16 @@ import Container from "../components/ui/Container.astro";
 import Logo from "../assets/logo.svg";
 import { navLinks, linkiStopki } from "../data/nav.ts";
 
+// Rok z czasu budowania strony (decyzja Wiktora): odświeża go każde wdrożenie, także to po PR-ze Dependabota.
+// W styczniu, do pierwszego wdrożenia w nowym roku, może więc zostać stary rok.
 const rok = new Date().getFullYear();
 // Adres bieżącej strony — link do niej w stopce dostaje aria-current="page", tak jak w Header.astro.
 const currentPath = Astro.url.pathname;
 
-// Wygląd linków w stopce (kolor, najechanie, obwódka przy Tab) — tylko klasami Tailwinda,
-// tak samo jak w Header.astro. Nie dublujemy tego w <style>: zwykły CSS z <style>
-// wygrywa z klasami Tailwinda i po cichu je wyłącza.
+// Cały wygląd i układ stopki (siatka, odstępy, kolory, najechanie, obwódka przy Tab) to klasy Tailwinda,
+// tak samo jak w Header.astro — bez bloku <style>: zwykły CSS z <style> wygrywa z klasami Tailwinda
+// i po cichu je wyłącza. Breakpoint `sm:` (640 px): na telefonie jedna kolumna, wszystko na środku;
+// od tabletu podpis po lewej, linki po prawej.
 // Stopka stoi na ciemnym bloku (bg-blok), dlatego tekst jest jasny, a akcent to szałwia.
 const klasyLinku =
   "text-base font-semibold text-paper hover:text-przycisk transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-blok";
@@ -21,18 +24,19 @@ const klasyLinkuPrawnego =
   "text-sm text-blok-tekst hover:text-przycisk transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-blok";
 ---
 
-<footer class="footer bg-blok" role="contentinfo">
+<footer class="bg-blok py-6">
   <Container>
-    <div class="footer-grid">
-      <div class="footer-brand">
+    <div class="grid grid-cols-1 gap-6 text-center sm:grid-cols-[auto_1fr] sm:items-center sm:text-left">
+      <div class="flex items-center justify-center gap-3 sm:justify-start">
         <!-- Logo ozdobne (czytnik ekranu je pomija): mniejsze niż w nagłówku, w jasnym
-             kolorze na ciemnym tle. Logo po lewej, podpis obok, po prawej — w jednym rzędzie. -->
+             kolorze na ciemnym tle. Logo po lewej, podpis obok, po prawej — w jednym rzędzie,
+             na środku wysokości logo. Na telefonie rząd stoi na środku stopki, od 640 px po lewej. -->
         <Logo class="h-16 w-auto shrink-0 text-blok-tekst" aria-hidden="true" focusable="false" />
-        <p class="copyright text-paper">© {rok} Wiktor</p>
+        <p class="text-base font-semibold text-paper">© {rok} Wiktor</p>
       </div>
 
       <nav aria-label="Nawigacja">
-        <ul class="footer-nav-list">
+        <ul class="flex flex-wrap justify-center gap-4 sm:justify-end">
           {[...navLinks, ...linkiStopki].map((link) => (
             <li>
               <a href={link.href} class={klasyLinku} aria-current={link.href === currentPath ? "page" : undefined}>
@@ -44,74 +48,8 @@ const klasyLinkuPrawnego =
       </nav>
     </div>
 
-    <div class="footer-legal">
+    <div class="mt-4 text-center sm:text-right">
       <a href="/polityka-prywatnosci/" class={klasyLinkuPrawnego} aria-current={currentPath === "/polityka-prywatnosci/" ? "page" : undefined}>Polityka prywatności</a>
     </div>
   </Container>
 </footer>
-
-<style>
-  /* Tło i kolor tekstu dają klasy (bg-blok, text-paper) — tu tylko układ. */
-  .footer {
-    padding: 1.5rem 0;  /* py-6 */
-  }
-
-  /* Telefon: jedna kolumna, wszystko wyśrodkowane */
-  .footer-grid {
-    display: grid;
-    gap: 1.5rem;
-    text-align: center;
-    grid-template-columns: 1fr;
-  }
-
-  /* Logo i podpis w jednym rzędzie: logo po lewej, „© … Wiktor” po prawej, na środku wysokości logo.
-     Na telefonie cały rząd stoi na środku stopki, od 640 px po lewej (niżej). */
-  .footer-brand {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.75rem;
-  }
-
-  .footer-brand .copyright {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-  }
-
-  .footer-nav-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1rem;
-    justify-content: center;
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-
-  .footer-legal {
-    margin-top: 1rem;
-    text-align: center;
-  }
-
-  /* Od tabletu w górę: podpis po lewej, linki po prawej */
-  @media (min-width: 640px) {
-    .footer-grid {
-      grid-template-columns: auto 1fr;
-      align-items: center;
-      text-align: left;
-    }
-
-    .footer-brand {
-      justify-content: flex-start;
-    }
-
-    .footer-nav-list {
-      justify-content: flex-end;
-    }
-
-    .footer-legal {
-      text-align: right;
-    }
-  }
-</style>

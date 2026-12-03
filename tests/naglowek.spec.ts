@@ -87,6 +87,80 @@ test.describe('nagłówek na telefonie', () => {
 		await expect(tlo).toHaveClass(MA_KLASE_HIDDEN);
 	});
 
+	// Po poszerzeniu okna hamburger znika (md:hidden), a razem z nim menu. Fokus nie może wtedy zostać na żadnym z tych
+	// elementów, a skrypt nie może przenosić go na przycisk, którego nie widać: ma być na <body> albo na elemencie widocznym.
+	// Przeglądarka sama potrafi zdjąć fokus z ukrytego elementu, ale kiedy — zależy od chwili (czasem dopiero po obsłudze
+	// zdarzenia, czasem w jej trakcie), więc stan fokusu sprawdzamy dwa razy: tuż po obsłudze zmiany szerokości (nasz
+	// nasłuchiwacz stoi w kolejce za nagłówkowym) i po jej ustaniu. Chwila jest niepewna, więc dodatkowo pilnujemy samej
+	// przyczyny: skrypt nie woła focus() na przycisku menu.
+	const fokusWPorzadku = (page: Page) =>
+		page.evaluate(() => {
+			const aktywny = document.activeElement;
+			return aktywny === document.body || (aktywny instanceof HTMLElement && aktywny.checkVisibility());
+		});
+
+	const PRZYPADKI_FOKUSU = [
+		{
+			nazwa: 'na przycisku menu',
+			ustawFokus: async (page: Page) => {
+				// Po otwarciu klawiaturą fokus jest na pierwszym linku, a Shift+Tab odsyła go na hamburger.
+				await page.keyboard.press('Shift+Tab');
+				await expect(page.locator('#przycisk-menu')).toBeFocused();
+			},
+		},
+		{
+			nazwa: 'na linku w menu',
+			ustawFokus: async (page: Page) => {
+				// Fokus na pierwszym linku (tak ustawia go otwarcie menu), Tab przenosi na drugi.
+				await page.keyboard.press('Tab');
+				await expect(page.locator('#menu-mobilne a').nth(1)).toBeFocused();
+			},
+		},
+	];
+
+	for (const { nazwa, ustawFokus } of PRZYPADKI_FOKUSU) {
+		test(`poszerzenie okna z otwartym menu nie zostawia fokusu na niewidocznym elemencie (fokus ${nazwa})`, async ({ page }) => {
+			const przycisk = page.locator('#przycisk-menu');
+			const menu = page.locator('#menu-mobilne');
+
+			// Otwarcie klawiaturą (a nie myszką), żeby fokus był na elemencie, a nie tylko „kliknięty”.
+			await przycisk.focus();
+			await page.keyboard.press('Enter');
+			await expect(przycisk).toHaveAttribute('aria-expanded', 'true');
+			await expect(menu).toBeVisible();
+			await expect(menu.getByRole('link').first()).toBeFocused();
+
+			await ustawFokus(page);
+
+			await page.evaluate(() => {
+				// Licznik wywołań focus() na przycisku menu od tej chwili (samo otwarcie menu już minęło).
+				const przyciskMenu = document.getElementById('przycisk-menu')!;
+				przyciskMenu.focus = () => {
+					document.documentElement.dataset.focusNaPrzycisku = 'wywolany';
+				};
+				// Nasłuchiwacz dopisany po tym z Header.astro: zapisuje, czy fokus jest w porządku zaraz po jego obsłudze.
+				window.matchMedia('(min-width: 48rem)').addEventListener('change', () => {
+					const aktywny = document.activeElement;
+					document.documentElement.dataset.fokusZaraz = String(
+						aktywny === document.body || (aktywny instanceof HTMLElement && aktywny.checkVisibility())
+					);
+				});
+			});
+
+			await page.setViewportSize({ width: 1280, height: 720 });
+			await expect(przycisk).toHaveAttribute('aria-expanded', 'false');
+			await expect(menu).toHaveClass(MA_KLASE_HIDDEN);
+
+			const html = page.locator('html');
+			await expect(html, 'Skrypt przeniósł fokus na przycisk menu, który po poszerzeniu okna jest schowany').not.toHaveAttribute(
+				'data-focus-na-przycisku',
+				'wywolany'
+			);
+			await expect(html, 'Tuż po poszerzeniu okna fokus został na niewidocznym elemencie').toHaveAttribute('data-fokus-zaraz', 'true');
+			expect(await fokusWPorzadku(page), 'Po poszerzeniu okna fokus został na niewidocznym elemencie').toBe(true);
+		});
+	}
+
 	test('kliknięcie linku w menu zamyka je (żeby po powrocie przyciskiem „wstecz” nie było otwarte)', async ({ page }) => {
 		const przycisk = page.getByRole('button', { name: 'Menu', exact: true });
 		const menu = page.locator('#menu-mobilne');

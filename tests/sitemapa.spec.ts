@@ -34,7 +34,7 @@ test.describe('Sitemapa', () => {
 
 	// Lista STRONY_POZA_SITEMAPA i sitemapa powstają z tego samego pliku, więc same nie wykryją błędnego wpisu
 	// (strona gotowa, a wypisana z sitemapy: Google przestaje o niej wiedzieć). Niezależny dowód, że wpis jest
-	// celowy: to szkic, a szkice mają noindex (astro.config.mjs, AGENTS.md sekcja 10, „Ukryta podstrona”).
+	// celowy: to szkic, a szkice mają noindex (astro.config.mjs, .claude/rules/przepisy.md, „Ukryta podstrona”).
 	test('strony z STRONY_POZA_SITEMAPA to szkice z noindex', async ({ page }) => {
 		for (const strona of pozaSitemapa) {
 			await page.goto(strona);

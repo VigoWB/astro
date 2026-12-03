@@ -17,6 +17,9 @@
 #   ('self' = /cdn-cgi/rum na naszej domenie, cloudflareinsights.com = wariant z tokenem)
 # - frame-src: ramka Turnstile
 # - worker-src: nasz service worker (/sw.js)
+# - manifest-src: tylko nasz manifest (manifest.webmanifest)
+# - object-src 'none': żadnych wtyczek (<object>, <embed>)
+# - base-uri 'self': znacznik <base> może wskazywać tylko naszą domenę
 # - form-action: formularz może wysłać dane tylko do nas i do Formspree
 # - frame-ancestors 'none': nikt nie osadzi strony w ramce (jak X-Frame-Options)
 # Astro nie wkleja skryptów ani stylów do HTML (patrz astro.config.mjs:
@@ -43,6 +46,8 @@
   Cache-Control: public, max-age=31536000, immutable
 
 # Czcionki (public/fonts/): nazwy plików nie mają hasha, więc zamiast "na zawsze"
-# tylko tydzień — po podmianie czcionki odwiedzający zobaczą nową najpóźniej po 7 dniach.
+# tylko tydzień. Nowa czcionka dociera do odwiedzających dopiero po podbiciu
+# CACHE_NAME w public/sw.js (service worker trzyma czcionki do jego zmiany);
+# przeglądarki bez workera pobiorą ją najpóźniej po 7 dniach.
 /fonts/*
   Cache-Control: public, max-age=604800

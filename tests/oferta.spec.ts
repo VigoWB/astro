@@ -2,7 +2,7 @@ import { test, expect, STRONY, STRONA_OFFLINE, podstawAtrapeTurnstile } from './
 
 // /oferta/ to na razie szkic bez cen (src/pages/oferta.astro). Ma zostać ukryty: noindex, poza sitemapą
 // i bez linku z innych stron. Gdy strona ma się pokazać, zmień ten test razem z resztą kroków
-// z AGENTS.md (sekcja 10, „Ukryta podstrona”). Że /oferta/ nie ma w public/sw.js ani w lighthouserc.json,
+// z .claude/rules/przepisy.md („Ukryta podstrona”). Że /oferta/ nie ma w public/sw.js ani w lighthouserc.json,
 // pilnuje tests/jednostkowe/strony.test.ts, a że sitemapa ma dokładnie strony do pokazania — tests/sitemapa.spec.ts.
 
 test.describe('Oferta (szkic, ukryta)', () => {

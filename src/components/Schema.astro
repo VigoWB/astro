@@ -7,7 +7,7 @@
 // ImageGallery jest opcjonalny — podajesz go tylko na stronie /galeria,
 // przekazując listę zdjęć jako prop.
 // WebSite zawsze.
-// BreadcrumbList opcjonalny (dla stron z nawigacją hierarchiczną).
+// BreadcrumbList opcjonalny (dla stron z nawigacją hierarchiczną, od 2 pozycji).
 
 import siteConfig from "../data/siteConfig.json";
 // Zdjęcie profilowe leży w src/assets (trafia do repo, w przeciwieństwie do images/).
@@ -107,10 +107,12 @@ const gallery = zdjecia?.length
 		}
 	: null;
 
-// --- BreadcrumbList (tylko jeśli przekazano breadcrumbs) ---
+// --- BreadcrumbList (tylko jeśli przekazano co najmniej 2 pozycje) ---
+// Google wymaga w BreadcrumbList co najmniej dwóch pozycji. Jedna zdarza się na stronie głównej
+// i w ArticleLayout.astro, gdy plik .md nie ma tytułu — wtedy listy nie wysyłamy.
 // Adresy składamy z Astro.site, więc zmiana domeny w astro.config.mjs
 // przestawia też ścieżkę nawigacji — nic nie trzeba poprawiać na stronach.
-const breadcrumbList = breadcrumbs?.length
+const breadcrumbList = breadcrumbs && breadcrumbs.length >= 2
 	? {
 			"@context": "https://schema.org",
 			"@type": "BreadcrumbList",

@@ -35,7 +35,7 @@ src/
     Header.astro           logo i menu: pasek u góry (telefon, tablet) albo pasek boczny (od lg)
     Footer.astro
     SEO.astro              meta, Open Graph, Twitter, canonical
-    Schema.astro           dane strukturalne JSON-LD: Person, ProfessionalService, WebSite (zawsze), ImageGallery i BreadcrumbList (gdy strona je przekaże)
+    Schema.astro           dane strukturalne JSON-LD: Person, ProfessionalService, WebSite (zawsze), ImageGallery (gdy strona przekaże zdjęcia) i BreadcrumbList (gdy strona przekaże co najmniej 2 pozycje)
     Galeria.astro          siatka, filtry, "Załaduj więcej", lightbox (używana też na / bez filtrów/"Załaduj więcej")
     PorownanieSuwak.astro  suwak przed/po (albo zastępczy przełącznik) na pierwszym ekranie /
     ContactForm.astro      formularz Formspree + walidacja + Turnstile

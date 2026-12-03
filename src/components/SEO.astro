@@ -4,13 +4,20 @@
 
 import siteConfig from "../data/siteConfig.json";
 
+// Obrazek Open Graph i Twittera: adres, opis i wymiary opisują jeden plik, więc trzymamy je razem
+// (tests/integracyjne/seo-i-schema.test.ts porównuje wymiary z plikiem w public/).
+// Własny obrazek dla podstrony (np. przyszłe opisy realizacji — Roadmapa, punkt 4) = nowy prop
+// razem z opisem i wymiarami, nie sam adres: inaczej dostałby wymiary i opis cudzego pliku.
+const OBRAZEK_OG = {
+  adres: "/og-default.jpg",
+  opis: "Zdjęcia produktowe — retusz i obróbka",
+  szerokosc: 1200,
+  wysokosc: 630,
+};
+
 interface Props {
   title: string;
   description: string;
-  /** Ścieżka lub pełny URL do obrazka OG. Domyślnie /og-default.jpg (1200x630). */
-  image?: string;
-  /** Opis obrazka OG dla czytników ekranu. Domyślny opisuje /og-default.jpg — przy własnym `image` podaj własny. */
-  imageAlt?: string;
   /** Pełny URL kanoniczny. Jeśli nie podany, wyliczany z Astro.url + Astro.site. */
   canonicalURL?: string;
   /** Strona-szkic, której Google ma nie indeksować (meta robots "noindex"). */
@@ -20,8 +27,6 @@ interface Props {
 const {
   title,
   description,
-  image = "/og-default.jpg",
-  imageAlt = "Zdjęcia produktowe — retusz i obróbka",
   canonicalURL,
   bezIndeksowania = false,
 } = Astro.props;
@@ -32,7 +37,7 @@ const kanoniczny = canonicalURL
   : new URL(Astro.url.pathname, Astro.site);
 
 // Obrazek OG musi być pełnym, absolutnym URL-em (wymóg specyfikacji OG/Twitter).
-const obrazekOG = new URL(image, Astro.site);
+const obrazekOG = new URL(OBRAZEK_OG.adres, Astro.site);
 ---
 
 <!-- Podstawowe meta tagi -->
@@ -49,9 +54,9 @@ const obrazekOG = new URL(image, Astro.site);
 <meta property="og:description" content={description} />
 <meta property="og:url" content={kanoniczny} />
 <meta property="og:image" content={obrazekOG} />
-<meta property="og:image:alt" content={imageAlt} />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={OBRAZEK_OG.opis} />
+<meta property="og:image:width" content={String(OBRAZEK_OG.szerokosc)} />
+<meta property="og:image:height" content={String(OBRAZEK_OG.wysokosc)} />
 <meta property="og:locale" content="pl_PL" />
 
 <!-- Twitter Cards -->
@@ -59,4 +64,4 @@ const obrazekOG = new URL(image, Astro.site);
 <meta name="twitter:title" content={title} />
 <meta name="twitter:description" content={description} />
 <meta name="twitter:image" content={obrazekOG} />
-<meta name="twitter:image:alt" content={imageAlt} />
+<meta name="twitter:image:alt" content={OBRAZEK_OG.opis} />

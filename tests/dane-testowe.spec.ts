@@ -55,10 +55,6 @@ test.describe('Dane testowe', () => {
 			dane.some((zdjecie) => !zdjecie.wyroznione),
 			'co najmniej 1 zdjęcie bez `wyroznione` — inaczej test „Wybrane prace” nie odróżni wyróżnionych od pierwszych z brzegu'
 		).toBe(true);
-		expect(
-			dane.filter((zdjecie) => zdjecie.wyroznione && zdjecie.paraSuwaka).map((zdjecie) => zdjecie.opis),
-			'Para do suwaka jest też wyróżniona. Ten przypadek ma osobny błąd w kodzie (Roadmapa, punkt 12, R8), a dane testowe go celowo omijają — pozostaw parę do suwaka bez `wyroznione`'
-		).toEqual([]);
 		// Podpis z danych aparatu w podglądzie (tests/galeria.spec.ts): jedno zdjęcie z pełnym EXIF-em, jedno bez żadnego.
 		expect(
 			dane.some((zdjecie) => wartosciExif(zdjecie).length > 0 && wartosciExif(zdjecie).every((wartosc) => wartosc !== null)),

@@ -9,12 +9,11 @@ paths:
   - ".env.example"
   - "src/env.d.ts"
   - ".github/workflows/**"
-  - "opencode.json"
 ---
 
 # Przepisy — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 10 `AGENTS.md` (bez przepisu „Nowe zdjęcie w galerii”, który zostaje w `AGENTS.md`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/` albo `public/`, `astro.config.mjs`, `lighthouserc.json`, `tests/strony.ts`, test `*.spec.ts`, `.env.example`, `.github/workflows/` albo `opencode.json`, a OpenCode — na starcie każdej sesji (`instructions` w `opencode.json`). Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 10 `AGENTS.md` (bez przepisu „Nowe zdjęcie w galerii”, który zostaje w `AGENTS.md`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/` albo `public/`, `astro.config.mjs`, `lighthouserc.json`, `tests/strony.ts`, test `*.spec.ts`, `.env.example` albo `.github/workflows/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 **Nowa podstrona:**
 1. Utwórz `src/pages/nazwa.astro` (albo `.md` z `layout: ../layouts/ArticleLayout.astro`) i przekaż `title` oraz `description` do `Layout`.

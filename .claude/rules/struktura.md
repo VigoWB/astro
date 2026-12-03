@@ -8,7 +8,7 @@ paths:
 
 # Struktura plików — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 6 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`, `tests/`, `scripts/` albo `public/`, a OpenCode — na starcie każdej sesji (`instructions` w `opencode.json`). Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 6 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`, `tests/`, `scripts/` albo `public/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 ```
 .claude/skills/            skille Astro: docs-lookup, astro-best-practices, create-component (sekcja 11)

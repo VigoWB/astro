@@ -21,7 +21,7 @@ paths:
 
 # Przepływ zdjęć — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 7 `AGENTS.md` (część o zdjęciach: schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik zdjęć: skrypty w `scripts/`, `src/lib/galeria.ts`, dane w `src/data/`, komponenty galerii i suwaka, strony `/` i `/galeria`, `astro.config.mjs`, dane testowe w `tests/dane/` albo testy zdjęć i `sync-images`, a OpenCode — na starcie każdej sesji (`instructions` w `opencode.json`). Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 7 `AGENTS.md` (część o zdjęciach: schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik zdjęć: skrypty w `scripts/`, `src/lib/galeria.ts`, dane w `src/data/`, komponenty galerii i suwaka, strony `/` i `/galeria`, `astro.config.mjs`, dane testowe w `tests/dane/` albo testy zdjęć i `sync-images`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 ```
 images/październik_26_EDYCJA_DSC7102.jpg (+ opcjonalnie październik_26_PRZED_DSC7102.jpg — PRZED w miejscu EDYCJA;

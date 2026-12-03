@@ -15,7 +15,7 @@ Jeśli zacząłeś odpowiadać po angielsku, napisz odpowiedź od nowa po polsku
 ## 1. Jak pracujemy
 
 - **Ja (Wiktor)** nie znam się na kodzie. Zlecam pracę i akceptuję zmiany.
-- **Ty (OpenCode albo Claude Code)** jesteś wykonawcą. Piszesz kod i robisz commity — w moim edytorze (VS Code) albo w terminalu na moim serwerze. Pracuję z wami na zmianę, a ten plik obowiązuje każdego z was tak samo.
+- **Ty (Claude Code)** jesteś wykonawcą. Piszesz kod i robisz commity — w moim edytorze (VS Code) albo w terminalu na moim serwerze (VM nazywa się `opencode` z dawnych czasów; samego OpenCode już tam nie ma). OpenCode nie jest używany od 3.12 — jeśli kiedyś wróci, jego konfigurację przywrócimy osobnym zadaniem.
 - **Claude w czacie (claude.ai)** jest architektem. Planuje zmiany, pisze dla Ciebie zadania i przegląda pull requesty przed scaleniem — na podstawie Twojego raportu (sekcja „Jak sprawdzone” w opisie PR-a) i zmian w PR-ze. Sam nie buduje strony ani nie uruchamia testów: robisz to Ty, na komputerze, na którym pracujesz.
 
 Zasady:
@@ -24,9 +24,10 @@ Zasady:
 - **Przed zmianą** pokaż krótki plan: 2–4 punkty, co i gdzie zmienisz, zwykłym językiem.
 - **Zadania od Claude** są opisane słowami: cel, pliki, ograniczenia, sprawdzenia i kiedy zadanie jest gotowe. Kod piszesz sam, według opisu. Teksty, wartości i fragmenty kodu, które zadanie podaje dosłownie, przepisujesz dokładnie. Jeśli opis jest niejasny albo nie zgadza się z kodem (np. nie ma takiej funkcji albo pliku), zatrzymaj się i zapytaj, zamiast zgadywać. Jeśli zadanie mówi „najpierw plan”, pokaż plan i nie zmieniaj plików, dopóki nie odpowiem.
 - **Pluginy i skille** (np. superpowers): ten plik i zadanie od Claude mają pierwszeństwo przed ich instrukcjami. Zadanie od Claude jest już zaprojektowane — nie zaczynasz projektowania od nowa i nie dopytujesz o zakres; wystarczy krótki plan z tej sekcji, a pytasz tylko wtedy, gdy coś jest niejasne albo nie zgadza się z kodem. Pracujesz w głównym folderze projektu, bez kopii roboczych (git worktree) — blokady Claude Code są w `.claude/settings.local.json` tego folderu. Plany i notatki robocze zapisujesz tylko w `docs/superpowers/` (git go pomija); wiedza z zadania trafia do opisu PR-a. Pracę kończysz zawsze tak samo: push własnej gałęzi i pull request (sekcja 3) — nigdy nie scalasz niczego z `main`, także lokalnie.
-- **Blokady Claude Code** są w `.claude/settings.local.json` w folderze projektu. Nie ma ich w repo: każdy komputer ma własny plik, zakładany ręcznie. Jeśli pracujesz jako Claude Code, a w folderze projektu nie ma tego pliku, nie zaczynaj pracy, tylko napisz mi o tym — działałbyś wtedy bez blokad.
+- **Blokady.** Zabezpieczenia są trzy: reguła na GitHubie (na `main` tylko przez PR z zielonym „Wynikiem” — każdy push na `main` jest odrzucany), Twoje blokady w `.claude/settings.local.json` w folderze projektu i zasady z tego pliku. Pliku z blokadami nie ma w repo: każdy komputer ma własny, zakładany ręcznie przez Wiktora. Bez pytania odmawiają m.in.: push na `main` i jego groźne odmiany (`--force`, `--delete`, `+gałąź`, `:gałąź`), `gh pr merge` i inne polecenia `gh` omijające PR, `git merge`, `git rebase`, `git worktree`, dodawanie wszystkiego naraz (`git add -A`, `git add .`), `git reset --hard`, `git clean`, `npm install`, `npm run sync-images` i skrypty z `scripts/`, prawdziwy build i podgląd (`npm run build`, `dev`, `preview`) oraz czytanie `.env`, `images/` i `data/`. Push gałęzi i `gh pr create` zawsze pytają. Jeśli blokada odmówi, nie obchodź jej innym zapisem tego samego (inne polecenie, skrypt, `bash -c`) — napisz mi, czego potrzebujesz i po co. Jeśli w folderze projektu nie ma `.claude/settings.local.json`, nie zaczynaj pracy, tylko napisz mi o tym — działałbyś wtedy bez blokad.
+- **Nie zakładaj `CLAUDE.md` ani `CLAUDE.local.md`** — ani w tym folderze, ani w folderach nad nim (także przez `/init` czy podpowiedź „Give Claude rules to remember”). Claude Code czyta `AGENTS.md` sam tylko wtedy, gdy takich plików nie ma; z nimi te zasady przestałyby się wczytywać. Sprawdzenie: `/memory` pokazuje `AGENTS.md` (Claude Code co najmniej 2.1.281).
 
-**Pliki reguł w `.claude/rules/`.** Część instrukcji jest w osobnych plikach. Claude Code wczytuje taki plik dopiero wtedy, gdy czyta albo zmienia pasujący plik (kolumna „Kiedy się wczytuje”), a OpenCode dostaje wszystkie od razu. Przy tworzeniu nowego pliku reguła wczytuje się dopiero przy jego zapisie, czyli za późno. Dlatego **zanim zaczniesz zadanie z danego obszaru, przeczytaj pasujący plik z `.claude/rules/`**, jeśli nie masz go jeszcze w rozmowie. Zakazy z sekcji 2 i pułapki z sekcji 11 obowiązują zawsze, niezależnie od tych plików.
+**Pliki reguł w `.claude/rules/`.** Część instrukcji jest w osobnych plikach. Claude Code wczytuje taki plik dopiero wtedy, gdy czyta albo zmienia pasujący plik (kolumna „Kiedy się wczytuje”). Przy tworzeniu nowego pliku reguła wczytuje się dopiero przy jego zapisie, czyli za późno. Dlatego **zanim zaczniesz zadanie z danego obszaru, przeczytaj pasujący plik z `.claude/rules/`**, jeśli nie masz go jeszcze w rozmowie. Zakazy z sekcji 2 i pułapki z sekcji 11 obowiązują zawsze, niezależnie od tych plików.
 
 | Plik | Kiedy się wczytuje | Co zawiera |
 |---|---|---|
@@ -34,7 +35,7 @@ Zasady:
 | `zdjecia.md` | `scripts/`, `src/lib/galeria.ts`, `src/data/`, komponenty galerii, suwaka i `ui/`, `index.astro`, `galeria.astro`, `astro.config.mjs`, `tests/dane/`, testy zdjęć i `sync-images` | sekcja 7: przepływ zdjęć, R2, EXIF, `wyroznione`, `paraSuwaka` |
 | `testy.md` | `tests/`, `scripts/build-testowy.mjs`, konfiguracje Playwrighta i Vitesta, `.github/workflows/`, `src/lib/`, `src/data/` | sekcja 7: dane testowe, poziomy testów |
 | `elementy-strony.md` | `src/`, `public/` | sekcja 9: nagłówek, galeria, strona główna, suwak, formularz, Schema, SEO |
-| `przepisy.md` | `src/`, `public/`, `astro.config.mjs`, `lighthouserc.json`, `tests/strony.ts`, testy `*.spec.ts`, `.env.example`, `.github/workflows/`, `opencode.json` | sekcja 10: podstrony, zmienna środowiskowa, kolory, czcionka, pole formularza, Schema, treści powtórzone (bez „Nowe zdjęcie w galerii”) |
+| `przepisy.md` | `src/`, `public/`, `astro.config.mjs`, `lighthouserc.json`, `tests/strony.ts`, testy `*.spec.ts`, `.env.example`, `.github/workflows/` | sekcja 10: podstrony, zmienna środowiskowa, kolory, czcionka, pole formularza, Schema, treści powtórzone (bez „Nowe zdjęcie w galerii”) |
 | `funkcje-ai.md` | pliki w `src/` | sekcja 12: zasady dla funkcji opartych o AI |
 | `struktura.md` | `src/`, `tests/`, `scripts/`, `public/` | sekcja 6: drzewo plików projektu |
 
@@ -42,7 +43,7 @@ Zasady:
 
 ## 2. Czego NIGDY nie robić
 
-1. **Nigdy nie wypychaj na `main` i nigdy nie scalaj pull requestów.** Wolno Ci wypchnąć tylko własną gałąź zadania, poleceniem z sekcji 3 (`git push -u origin <gałąź>`): bez `--force`, bez `--delete` i nigdy samo `git push` bez nazwy gałęzi. Pull request scala wyłącznie Wiktor — nie używaj `gh pr merge`, `gh api` ani `gh auth`. GitHub i tak odrzuci push na `main`, ale ta zasada obowiązuje niezależnie od tego.
+1. **Nigdy nie wypychaj na `main` i nigdy nie scalaj pull requestów.** Wolno Ci wypchnąć tylko własną gałąź zadania, poleceniem z sekcji 3 (`git push -u origin <gałąź>`): bez `--force`, bez `--delete` i nigdy samo `git push` bez nazwy gałęzi. Pull request scala wyłącznie Wiktor — nie używaj `gh pr merge`, `gh api` ani `gh auth`. GitHub i tak odrzuci push na `main`, ale ta zasada obowiązuje niezależnie od tego. Nie używasz też `git merge`, `git rebase` ani `git worktree`. Gdy Twoja gałąź ma konflikt z `main`, napisz mi o tym — nie rozwiązuj go sam.
 2. **Nie importuj niczego z folderu `images/`** w `src/`. Tego folderu nie ma w gicie ani na Cloudflare Pages, więc build na produkcji się wysypie.
 3. **Nie edytuj ręcznie `src/data/galeria.json` i nie uruchamiaj `npm run sync-images`** (ani innych skryptów z `scripts/`, które zapisują `galeria.json` lub `data/galeria.db`). Zdjęcia dodaję tylko ja: skrypt pyta o opisy, wgrywa pliki do R2 kluczami z `.env` i przepisuje `galeria.json`. (Baza `data/galeria.db` jest odtwarzana z `galeria.json` przy każdym uruchomieniu, więc po `git pull` skrypt jest bezpieczny na każdym moim komputerze. Zakaz dotyczy Ciebie, a nie sprzętu.) `node scripts/sprawdz-czyszczenie.mjs` też uruchamiam tylko ja: niczego nie zapisuje, ale czyta moje zdjęcia z `images/`. Jeśli zadanie wymaga odświeżenia `galeria.json`, napisz mi, że mam to zrobić sam.
 4. **Nie dodawaj adaptera `@astrojs/cloudflare`, SSR ani `output: "server"`.** Strona jest w pełni statyczna.
@@ -77,15 +78,24 @@ Każde zadanie idzie przez osobną gałąź i pull request (PR) do `main`. Na `m
    ```
    `<typ>` jak w komunikacie commita (`feat`, `fix`, `chore`, `docs`, `test`), opis małymi literami, bez polskich znaków, słowa połączone myślnikiem, np. `feat/testy-vitest`. Jeśli zadanie od Claude podaje nazwę gałęzi, użyj jej. Jeśli `git status` pokazuje zmiany, których nie robiłeś, zatrzymaj się i zapytaj. Poprawki do PR-a, który nie jest jeszcze scalony, robisz na jego gałęzi (`git switch <gałąź>`), bez zakładania nowej.
 2. **Sprawdzenie robisz Ty** — Claude w czacie nie buduje strony. Zawsze uruchom `npm test` (wszystkie etapy po kolei, tak jak CI: typy, testy jednostkowe, integracyjne i e2e — build na danych testowych i Playwright; zatrzymuje się na pierwszym błędzie). Prawdziwego buildu (`npm run build`) nie uruchamiasz — potrzebuje `.env` (sekcja 2, punkt 7). Prawdziwy build ze zdjęciami z R2 i Lighthouse robi CI (etap „Build i Lighthouse”); bez niego nie ma zielonego „Wyniku”. Jeśli zadanie od Claude podaje dodatkowe sprawdzenia (np. co ma być w zbudowanej stronie: fragment HTML, JSON-LD, nazwa pliku), wykonaj je na `dist-testy/` (powstaje w `npm test` albo `npm run build:testy`) i zapisz wynik. Wyjątek: gdy zmieniasz tylko pliki `.md` poza `src/` (np. `AGENTS.md`, `README.md`, `.claude/`), testy pomijasz — napisz to w raporcie. Plik `.md` w `src/pages/` (np. `polityka-prywatnosci.md`) to strona, więc testy uruchamiasz jak zwykle.
+
+   Wynik `npm test` czytaj z samego polecenia, bez potoku: w `npm test | tail -20` kod wyjścia pochodzi z `tail`, więc czerwone testy wyglądają na sukces. Jeśli potok jest potrzebny, w zsh najpierw `setopt pipefail` (w bashu `set -o pipefail`).
+
+   **Celowe usterki.** Jeśli zadanie od Claude dodaje testy i wskazuje celowe usterki (zwykle 2–3), po zielonym `npm test` wprowadzaj je po jednej do kodu (nie do testu), uruchom pasujące testy — mają być czerwone — i cofnij usterkę; na koniec `git diff` ma pokazywać tylko zmiany z zadania. Wynik każdej usterki (co zepsułeś, który test się zaczerwienił) idzie do raportu.
 3. **Jeśli check, build albo testy nie przechodzą, nie commituj.** Napraw błąd albo opisz mi problem.
 4. `git status`, żeby zobaczyć, co się zmieniło.
 5. `git add <konkretne pliki>`.
 6. `git commit -m "fix: krótki opis po polsku"`. Przedrostki: `feat:` (nowa funkcja), `fix:` (poprawka), `chore:` (porządki), `docs:`, `test:`.
-7. **Push gałęzi.** Najpierw `git branch --show-current` — jeśli wychodzi `main`, nie wypychaj i napisz mi o tym. Potem `git push -u origin <gałąź>` (przy poprawkach do istniejącego PR-a: `git push origin <gałąź>`).
+7. **Przegląd, potem push gałęzi.**
+   - Najpierw przegląd zmian: `/code-review high --max-findings all main...<gałąź>` — bez `--fix` i bez `--comment`. Każdą uwagę sprawdź w kodzie: prawdziwy błąd w zakresie zadania popraw (znowu `npm test`, potem `git commit --amend --no-edit` — gałąź nie jest jeszcze wypchnięta), problem poza zakresem albo wymagający decyzji tylko wypisz, fałszywy alarm odrzuć z jednym zdaniem powodu. Przegląd pomijasz przy commicie `galeria.json` po `sync-images` (sekcja 10), przy zmianach tylko w plikach `.md` (gdy pomijasz też testy — krok 2) i gdy zadanie od Claude mówi inaczej.
+   - Potem push: najpierw `git branch --show-current` — jeśli wychodzi `main`, nie wypychaj i napisz mi o tym. Potem `git push -u origin <gałąź>` (przy poprawkach do istniejącego PR-a: `git push origin <gałąź>`).
 8. **Pull request z wiedzą z zadania.** Opis zapisz w pliku `opis-pr.md` w głównym folderze projektu (git go pomija), według szablonu `.github/pull_request_template.md`:
    - „Co i po co”, „Wiedza z zadania” i „Do obejrzenia przed Merge” przepisz z zadania od Claude bez skracania. Jeśli zadanie ich nie ma, napisz je sam z tego, co ustaliliśmy w rozmowie: decyzje i dlaczego tak, odrzucone warianty, pułapki.
    - „Jak sprawdzone” to Twój raport dla Claude w czacie: Wiktor kopiuje go z PR-a do czatu, a Claude ocenia PR na jego podstawie, bez własnego buildu. Pisz konkretnie:
       - każde polecenie z punktu 2 i jego prawdziwy wynik (np. `npm test` — 155 passed, 3 skipped), a przy dodatkowych sprawdzeniach z zadania — co pokazały;
+      - celowe usterki: każda — co zepsułeś, który test się zaczerwienił i że usterka jest cofnięta (albo „zadanie ich nie wskazało”);
+      - „Przegląd /code-review”: liczba uwag, poprawione (co), poza zakresem, odrzucone — każda z jednym zdaniem powodu, czas i tokeny z powiadomienia o zakończeniu (albo „pominięty, bo …”);
+      - użyte skille i pluginy (albo „żadne”);
       - zmienione pliki: wynik `git diff --stat origin/main...HEAD`;
       - odstępstwa od zadania: co zrobiłeś inaczej niż w opisie i dlaczego (albo „brak”);
       - czego nie sprawdziłeś, ryzyka i otwarte pytania;
@@ -94,7 +104,7 @@ Każde zadanie idzie przez osobną gałąź i pull request (PR) do `main`. Na `m
 
    Potem `gh pr create --base main --head <gałąź> --title "<komunikat commita>" --body-file opis-pr.md` i podaj mi link do PR-a. Przy poprawkach do istniejącego PR-a dopisz w `opis-pr.md`, co się zmieniło, i uruchom `gh pr edit <numer> --body-file opis-pr.md`.
 
-Commit, push gałęzi i PR robisz po kolei, bez pytania w rozmowie — o zgodę pytasz tylko przy samej zmianie w kodzie (polecenia `git push` i `gh pr create` i tak zatwierdzam w okienku). Jeden commit to jedna zamknięta zmiana. PR-a nigdy nie scalasz.
+Commit, przegląd, push gałęzi i PR robisz po kolei, bez pytania w rozmowie — o zgodę pytasz tylko przy samej zmianie w kodzie (polecenia `git push` i `gh pr create` i tak zatwierdzam w okienku). Jeden commit to jedna zamknięta zmiana. PR-a nigdy nie scalasz.
 
 ---
 
@@ -124,18 +134,19 @@ PR: [link do pull requesta]
 
 ### Zmienne środowiskowe (`.env`, wzór w `.env.example`, typy w `src/env.d.ts`)
 
-Plik `.env` z prawdziwymi wartościami jest tylko u Wiktora (sekcja 2, punkt 7). CI bierze je z sekretów GitHuba, a build testowy i testy mają własne wartości testowe.
+Plik `.env` z prawdziwymi wartościami jest tylko u Wiktora (sekcja 2, punkt 7). CI bierze je z sekretów GitHuba — poza `PUBLIC_TURNSTILE_SITE_KEY`, który w CI jest jawnym kluczem testowym Cloudflare wpisanym w `.github/workflows/ci.yml`, a nie sekretem. Build testowy i testy mają własne wartości testowe.
 
 | Zmienna | Czy wymagana | Do czego |
 |---|---|---|
 | `PUBLIC_R2_URL` | **tak**, bez niej build się przerywa | adres bucketa R2 ze zdjęciami |
 | `PUBLIC_FORMSPREE_ID` | nie, ale zalecana — bez niej build przejdzie z ostrzeżeniem (`ZALECANE_ZMIENNE`), a formularz nie wyśle żadnej wiadomości | samo ID formularza, nie cały URL |
-| `PUBLIC_TURNSTILE_SITE_KEY` | nie | bez niej widget Turnstile się nie pokazuje |
+| `PUBLIC_TURNSTILE_SITE_KEY` | nie, ale zalecana — bez niej build przejdzie z ostrzeżeniem (`ZALECANE_ZMIENNE`) | ochrona formularza przed spamem — bez niej widżet Turnstile się nie pokazuje |
 | `PUBLIC_CF_BEACON_TOKEN` | nie | analityka Cloudflare |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | tylko dla `sync-images` | **sekrety**, nigdy z przedrostkiem `PUBLIC_` |
 
 ### Komendy
 
+- `npm ci`: instalacja zależności dokładnie według `package-lock.json` — jedyny sposób instalacji dla Ciebie (`npm install` jest zablokowany, a nowy pakiet tylko za zgodą — sekcja 1)
 - `npm run check`: sprawdzanie typów (`astro check`) — pierwszy etap `npm test`, działa bez `.env`
 - `npm run dev`: serwer deweloperski (localhost:4321) — tylko Wiktor, potrzebuje `.env`
 - `npm run build`: prawdziwy build do `dist/` — tylko Wiktor i CI (prawdziwe wartości z `.env` albo z sekretów GitHuba)
@@ -162,13 +173,13 @@ Drzewo plików projektu z opisem każdego pliku jest w `.claude/rules/struktura.
 
 ## 7. Przepływ zdjęć
 
-Przepływ zdjęć (schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`) jest w `.claude/rules/zdjecia.md`, a „Dane testowe” i „Poziomy testów” — w `.claude/rules/testy.md`. Claude Code wczytuje je przy pracy na pasujących plikach (tabelka w sekcji 1), OpenCode zawsze.
+Przepływ zdjęć (schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`) jest w `.claude/rules/zdjecia.md`, a „Dane testowe” i „Poziomy testów” — w `.claude/rules/testy.md`. Claude Code wczytuje je przy pracy na pasujących plikach (tabelka w sekcji 1).
 
 ---
 
 ## 8. Konwencje kodu
 
-Konwencje kodu (TypeScript, komponenty i importy, style i kolory, zaokrąglenia, dostępność, obrazy) są w `.claude/rules/konwencje-kodu.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`, a OpenCode — na starcie każdej sesji. Zanim utworzysz nowy plik w `src/` albo zrobisz przegląd kodu, przeczytaj go, jeśli nie masz go jeszcze w rozmowie.
+Konwencje kodu (TypeScript, komponenty i importy, style i kolory, zaokrąglenia, dostępność, obrazy) są w `.claude/rules/konwencje-kodu.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`. Zanim utworzysz nowy plik w `src/` albo zrobisz przegląd kodu, przeczytaj go, jeśli nie masz go jeszcze w rozmowie.
 
 ---
 
@@ -182,7 +193,7 @@ Opis działania nagłówka, galerii, strony głównej, suwaka przed/po, formular
 
 Przepisy („Nowa podstrona”, „Ukryta podstrona”, „Nowa zmienna środowiskowa”, „Zmiana kolorów”, „Brakujący znak w czcionce”, „Nowe pole w formularzu”, „Dane dla Google”, „Treści powtórzone w kilku miejscach”) są w `.claude/rules/przepisy.md` (tabelka w sekcji 1). Tu zostaje tylko „Nowe zdjęcie w galerii”, bo ta praca nie wymaga czytania plików z `src/`.
 
-**Nowe zdjęcie w galerii:** robię to ja, na jedynym komputerze z plikiem `.env` (sekcja 2, punkt 7). Najpierw scalam poprzedni PR ze zdjęciami, potem `git switch main` i `git pull`, wrzucam plik do `images/` i uruchamiam `npm run sync-images`. Zmieniony `src/data/galeria.json` idzie jak każda zmiana: przez osobną gałąź `zdjecia/<RRRR-MM-DD-GGMM>` i pull request, bo GitHub odrzuca push na `main`. Komendy mam w ściądze w Claude. W kodzie nic nie trzeba zmieniać. Jeśli poproszę Cię o commit `galeria.json` po `sync-images`: gałąź `zdjecia/<RRRR-MM-DD-GGMM>` (data i godzina), w commicie tylko `src/data/galeria.json`, komunikat ode mnie (bez niego `feat: zdjęcia w galerii`), dalej jak w sekcji 3 — sprawdzenie, push gałęzi, PR. Samego pliku nie zmieniasz (sekcja 2, punkt 3). Po `--usun` i `--podmien` pliki w R2 zmieniają się od razu, a `galeria.json` na `main` dopiero po scaleniu PR-a — taki PR scalam od razu, zanim scalę cokolwiek innego. Jeśli w tym czasie CI innego PR-a padnie na zdjęciu z R2 (brak pliku przy buildzie), to nie błąd w kodzie: napisz mi o tym w raporcie — po scaleniu PR-a ze zdjęciami wystarczy ponowić przebieg.
+**Nowe zdjęcie w galerii:** robię to ja, na jedynym komputerze z plikiem `.env` (sekcja 2, punkt 7). Najpierw scalam poprzedni PR ze zdjęciami, potem `git switch main` i `git pull`, wrzucam plik do `images/` i uruchamiam `npm run sync-images`. Zmieniony `src/data/galeria.json` idzie jak każda zmiana: przez osobną gałąź `zdjecia/<RRRR-MM-DD-GGMM>` i pull request, bo GitHub odrzuca push na `main`. Komendy mam w ściądze w Claude. W kodzie nic nie trzeba zmieniać. Jeśli poproszę Cię o commit `galeria.json` po `sync-images`: pomiń krok 1 sekcji 3 (`git switch main` i `git pull` — zmieniony plik leży już na świeżym `main`, a `git pull` z niezacommitowaną zmianą może się nie udać) i od razu `git switch -c zdjecia/<RRRR-MM-DD-GGMM>` (data i godzina) — zmiana przejdzie na nową gałąź. W commicie tylko `src/data/galeria.json`, komunikat ode mnie (bez niego `feat: zdjęcia w galerii`), dalej jak w sekcji 3 — sprawdzenie, push gałęzi (bez przeglądu `/code-review`), PR. Samego pliku nie zmieniasz (sekcja 2, punkt 3). Po `--usun` i `--podmien` pliki w R2 zmieniają się od razu, a `galeria.json` na `main` dopiero po scaleniu PR-a — taki PR scalam od razu, zanim scalę cokolwiek innego. Jeśli w tym czasie CI innego PR-a padnie na zdjęciu z R2 (brak pliku przy buildzie), to nie błąd w kodzie: napisz mi o tym w raporcie — po scaleniu PR-a ze zdjęciami wystarczy ponowić przebieg.
 
 ---
 
@@ -200,6 +211,7 @@ Przepisy („Nowa podstrona”, „Ukryta podstrona”, „Nowa zmienna środowi
    - nowa zewnętrzna usługa (skrypt, ramka, `fetch` do innej domeny) = najpierw zapytaj, potem dopisz jej domenę do właściwej dyrektywy CSP w `_headers`,
    - `tests/csp.spec.ts` czyta politykę z `_headers` i wykrywa naruszenia na wszystkich stronach (także przy wysyłce formularza i rejestracji service workera) — nowa podstrona trafia do `STRONY` w `tests/strony.ts`.
 8. **Link w środku zdania pisz w tej samej linii co tekst wokół niego.** Gdy między tekstem a znacznikiem (np. `<a>`) jest przejście do nowej linii, Astro przy buildzie usuwa spację i na stronie słowa sklejają się z linkiem („przezSwissTransfer”). Dobrze: `Pliki wyślij przez <a href="…">SwissTransfer</a>: jest darmowy`.
+9. **Zapis `\uXXXX` w kodzie zostaw jako zapis.** Narzędzia edycji potrafią przy zapisie zamienić go na dosłowny, niewidoczny znak (np. `\uFEFF`, `\u200B`). W kodzie, który takie znaki usuwa, i w testach, które je sprawdzają, test sprawdzałby wtedy sam siebie. Po zmianie w takim pliku sprawdź, że zapis został: w `git diff` zapis `\u…` nie może zniknąć, a `grep -nP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{FEFF}]' <plik>` ma nic nie znaleźć.
 
 ---
 

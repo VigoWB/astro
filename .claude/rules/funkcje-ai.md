@@ -5,7 +5,7 @@ paths:
 
 # Funkcje oparte o AI (Fluent 2 RAI) — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 12 `AGENTS.md` („Tylko jeśli dodajesz do strony funkcję opartą o AI (zasady Fluent 2 RAI)”). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`, a OpenCode — na starcie każdej sesji (`instructions` w `opencode.json`). Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 12 `AGENTS.md` („Tylko jeśli dodajesz do strony funkcję opartą o AI (zasady Fluent 2 RAI)”). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 Dziś strona nie ma takich funkcji. Jeśli się pojawią, stosuj od razu, także w prototypie:
 1. **Transparentność:** każde miejsce działania AI ma widoczne oznaczenie (badge, ikona, etykieta).

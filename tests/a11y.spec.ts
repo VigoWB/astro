@@ -124,6 +124,27 @@ test('a11y: Lightbox – Tab krąży tylko po lightboksie, Escape zamyka i oddaj
 	await expect(karta).toBeFocused();
 });
 
+test('a11y: Lightbox – opis zdjęcia (przystanek Tab) ma widoczną obwódkę fokusu', async ({ page }) => {
+	await page.goto('/galeria/');
+
+	const karta = page.getByTestId('gallery-item').first();
+	const opis = page.locator('#lightbox-opis');
+	await karta.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog', { name: 'Podgląd zdjęcia' })).toBeVisible();
+
+	// Dojście Tabem (a nie focus()), żeby zadziałało :focus-visible, od którego zależy obwódka.
+	for (let i = 0; i < 10 && !(await opis.evaluate((el) => el === document.activeElement)); i++) {
+		await page.keyboard.press('Tab');
+	}
+	await expect(opis, 'Tab nie doszedł do opisu zdjęcia w podglądzie').toBeFocused();
+
+	// Obwódka to box-shadow (ring-2 Tailwinda); bez klas fokusu zostaje tylko domyślny obrys przeglądarki,
+	// a box-shadow ma wartość „none”.
+	const cien = await opis.evaluate((el) => getComputedStyle(el).boxShadow);
+	expect(cien, 'Opis zdjęcia w podglądzie nie ma widocznej obwódki fokusu').not.toBe('none');
+});
+
 test('a11y: Lightbox otwarty – brak naruszeń WCAG A/AA', async ({ page }) => {
 	await page.goto('/galeria/');
 	await page.getByTestId('gallery-item').first().click();

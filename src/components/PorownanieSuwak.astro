@@ -40,30 +40,42 @@ const pokazPrzelacznik = !trybSuwaka && Boolean(przed);
 // Na komputerze (od lg = 1024 px) zdjęcie nie może być wyższe niż ekran minus to, co stoi nad nim
 // i pod nim (odstęp strony, nagłówek, zdanie, przyciski — razem ok. 18rem). Inaczej na laptopie
 // 1366×768 przycisk „Zapytaj o wycenę” wypada pod ekran. Wysokość ograniczamy przez szerokość:
-// szerokość ≤ wolna wysokość ekranu × proporcje zdjęcia (min. 24rem, żeby przy bardzo niskim oknie
-// zdjęcie nie zniknęło). Proporcje są znane dopiero przy buildzie, a CSP nie pozwala na style=
-// w HTML, więc wybieramy gotową klasę dla najbliższych typowych proporcji — nie szerszych niż
-// zdjęcie, dzięki czemu wysokość nigdy nie przekroczy wolnego miejsca. Tailwind musi widzieć
-// pełne nazwy klas w pliku, dlatego są wypisane, a nie składane. Na telefonie i tablecie bez zmian.
-const LIMITY_SZEROKOSCI: { proporcja: number; klasa: string }[] = [
-	{ proporcja: 16 / 9, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.778))]" },
-	{ proporcja: 3 / 2, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.5))]" },
-	{ proporcja: 4 / 3, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.333))]" },
-	{ proporcja: 5 / 4, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.25))]" },
-	{ proporcja: 1, klasa: "lg:max-w-[max(24rem,calc(100dvh-18rem))]" },
-	{ proporcja: 4 / 5, klasa: "lg:max-w-[max(20rem,calc((100dvh-18rem)*0.8))]" },
-	{ proporcja: 2 / 3, klasa: "lg:max-w-[max(18rem,calc((100dvh-18rem)*0.667))]" },
-	{ proporcja: 1 / 2, klasa: "lg:max-w-[max(16rem,calc((100dvh-18rem)*0.5))]" },
+// szerokość ≤ wolna wysokość ekranu × proporcje zdjęcia (nie mniej niż `minimum` w rem, żeby przy
+// bardzo niskim oknie zdjęcie nie zniknęło). Proporcje są znane dopiero przy buildzie, a CSP nie
+// pozwala na style= w HTML, więc wybieramy gotową klasę dla najbliższych typowych proporcji — nie
+// szerszych niż zdjęcie (z luzem niżej). Tailwind musi widzieć pełne nazwy klas w pliku, dlatego
+// są wypisane, a nie składane; `minimum` i `proporcja` muszą się zgadzać z liczbami w klasie
+// (te same trafiają do `sizes` — pilnuje tego tests/integracyjne/porownanie-suwak.test.ts).
+// Zdjęcia węższe niż 1:3 dostają limit 1:3 i są wyższe niż wolne miejsce. Na telefonie i tablecie bez zmian.
+const LIMITY_SZEROKOSCI: { proporcja: number; minimum: number; klasa: string }[] = [
+	{ proporcja: 16 / 9, minimum: 24, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.778))]" },
+	{ proporcja: 3 / 2, minimum: 24, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.5))]" },
+	{ proporcja: 4 / 3, minimum: 24, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.333))]" },
+	{ proporcja: 5 / 4, minimum: 24, klasa: "lg:max-w-[max(24rem,calc((100dvh-18rem)*1.25))]" },
+	{ proporcja: 1, minimum: 24, klasa: "lg:max-w-[max(24rem,calc(100dvh-18rem))]" },
+	{ proporcja: 4 / 5, minimum: 20, klasa: "lg:max-w-[max(20rem,calc((100dvh-18rem)*0.8))]" },
+	{ proporcja: 2 / 3, minimum: 18, klasa: "lg:max-w-[max(18rem,calc((100dvh-18rem)*0.667))]" },
+	{ proporcja: 1 / 2, minimum: 16, klasa: "lg:max-w-[max(16rem,calc((100dvh-18rem)*0.5))]" },
+	{ proporcja: 1 / 3, minimum: 10, klasa: "lg:max-w-[max(10rem,calc((100dvh-18rem)*0.333))]" },
 ];
 const proporcjaZdjecia = szerokoscOryginalu / wysokoscOryginalu;
-// Pierwsza (najszersza) pozycja, której proporcje nie przekraczają proporcji zdjęcia (2% luzu na zaokrąglenia).
+// Pierwsza (najszersza) pozycja, której proporcje nie przekraczają proporcji zdjęcia z luzem 0,5%
+// (na zaokrąglenie mnożników w klasach do 3 miejsc i drobne przycięcia zdjęcia). Przez ten luz
+// wysokość zdjęcia może przekroczyć wolne miejsce najwyżej o ok. 0,5%; wyjątkiem są zdjęcia węższe niż 1:3 (wyżej).
 const limitSzerokosci =
-	LIMITY_SZEROKOSCI.find((l) => proporcjaZdjecia >= l.proporcja * 0.98) ?? LIMITY_SZEROKOSCI[LIMITY_SZEROKOSCI.length - 1];
+	LIMITY_SZEROKOSCI.find((l) => proporcjaZdjecia >= l.proporcja * 0.995) ?? LIMITY_SZEROKOSCI[LIMITY_SZEROKOSCI.length - 1];
 
 // Szerokość porównania NA STRONIE: kolumna Container (max-w-240 = 60rem minus px-4 z obu
-// stron = 58rem), węziej 100vw - 2rem. Od lg dodatkowo limit z wysokości ekranu (ten sam co
-// w klasie wyżej) — bez niego Chrome na laptopie ze skalowaniem 150% pobierał webp 1920 px zamiast 1280 px.
-const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dvh - 18rem) * ${limitSzerokosci.proporcja.toFixed(3)}))), (min-width: 60rem) 58rem, calc(100vw - 2rem)`;
+// stron = 58rem), węziej 100vw - 2rem. Od lg stoi obok niej pasek boczny: body ma lg:pl-64 (16rem),
+// a Container px-4 (2rem), więc kolumna ma tam najwyżej 100vw - 18rem. Od lg dodatkowo limit z wysokości
+// ekranu (to samo minimum i ta sama proporcja co w klasie wyżej) — bez niego Chrome na laptopie
+// ze skalowaniem 150% pobierał webp 1920 px zamiast 1280 px.
+const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, calc(100vw - 18rem), max(${limitSzerokosci.minimum}rem, calc((100dvh - 18rem) * ${limitSzerokosci.proporcja.toFixed(3)}))), (min-width: 60rem) 58rem, calc(100vw - 2rem)`;
+// Alt zdjęcia „przed”. Tryb suwaka: alt="" i aria-hidden — obraz jest ozdobny dla czytnika, opis niesie ukryty
+// suwak. Tryb przełącznika: po kliknięciu „Pokaż przed” to ten obraz jest widoczny, więc ma własny opis (ten sam
+// wzór co w podglądzie galerii, Galeria.astro), a do tego czasu chowa go klasa hidden. Skrypt na dole pliku
+// zasłoniętemu wtedy „po” dokłada aria-hidden, żeby czytnik nie opisywał obu obrazów naraz.
+const altPrzed = opis ? `${opis} — przed retuszem` : "Zdjęcie przed retuszem";
 ---
 
 <div
@@ -89,6 +101,7 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 		decoding="async"
 		draggable="false"
 		class="block h-auto w-full select-none"
+		data-porownanie-po
 	/>
 
 	{przed && (
@@ -98,8 +111,8 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 			sizes={ROZMIAR_NA_STRONIE}
 			width={szerokoscOryginalu}
 			height={wysokoscOryginalu}
-			alt=""
-			aria-hidden="true"
+			alt={pokazSuwak ? "" : altPrzed}
+			aria-hidden={pokazSuwak ? "true" : undefined}
 			draggable="false"
 			loading="eager"
 			class:list={[
@@ -182,6 +195,7 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 	// Wszystkie porównania na stronie (dziś jest jedno, na pierwszym ekranie).
 	document.querySelectorAll<HTMLElement>("[data-porownanie]").forEach((kontener) => {
 		const obrazPrzed = kontener.querySelector<HTMLImageElement>("[data-porownanie-przed]");
+		const obrazPo = kontener.querySelector<HTMLImageElement>("[data-porownanie-po]");
 		const suwak = kontener.querySelector<HTMLInputElement>("[data-porownanie-suwak]");
 		const przelacznik = kontener.querySelector<HTMLButtonElement>("[data-porownanie-przelacznik]");
 		const linia = kontener.querySelector<HTMLElement>("[data-porownanie-linia]");
@@ -263,6 +277,9 @@ const ROZMIAR_NA_STRONIE = `(min-width: 64rem) min(58rem, max(24rem, calc((100dv
 				const pokazujePrzed = przelacznik.getAttribute("aria-pressed") === "true";
 				przelacznik.setAttribute("aria-pressed", String(!pokazujePrzed));
 				obrazPrzed.classList.toggle("hidden", pokazujePrzed);
+				// „Przed” zasłania „po”: czytnik ma opisywać tylko to, co widać (alt „przed” jest w HTML-u).
+				if (pokazujePrzed) obrazPo?.removeAttribute("aria-hidden");
+				else obrazPo?.setAttribute("aria-hidden", "true");
 			});
 		}
 

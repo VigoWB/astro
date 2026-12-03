@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { experimental_AstroContainer as AstroContainer } from "astro/container";
+import sharp from "sharp";
 import { describe, expect, test } from "vitest";
 import Schema from "../../src/components/Schema.astro";
 import SEO from "../../src/components/SEO.astro";
@@ -94,6 +95,30 @@ describe("SEO.astro", () => {
 			"theme-color w SEO.astro nie zgadza się z tokenem --color-paper z global.css — kolor tła wpisany na sztywno w SEO.astro musi iść za tokenem (przepis „Zmiana kolorów” w .claude/rules/przepisy.md)"
 		).toBe(token?.[1].toLowerCase());
 	});
+
+	test("og:image:width i og:image:height to prawdziwe wymiary pliku z og:image, a opis obrazka jest niepusty i taki sam w Open Graph i Twitterze", async () => {
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+
+		// Plik leży w public/ pod ścieżką z adresu og:image (adres ma być w domenie strony).
+		const adres = new URL(trescMeta(html, "property", "og:image"));
+		expect(adres.origin).toBe("https://balansbieli.pl");
+		const plik = new URL(`../../public${adres.pathname}`, import.meta.url);
+		const { width, height } = await sharp(readFileSync(plik)).metadata();
+
+		expect(
+			Number(trescMeta(html, "property", "og:image:width")),
+			"og:image:width w SEO.astro nie zgadza się z szerokością pliku z og:image (public/) — popraw OBRAZEK_OG w SEO.astro albo plik"
+		).toBe(width);
+		expect(
+			Number(trescMeta(html, "property", "og:image:height")),
+			"og:image:height w SEO.astro nie zgadza się z wysokością pliku z og:image (public/) — popraw OBRAZEK_OG w SEO.astro albo plik"
+		).toBe(height);
+
+		const opisOg = trescMeta(html, "property", "og:image:alt");
+		expect(opisOg.trim(), "og:image:alt ma być niepusty").not.toBe("");
+		expect(trescMeta(html, "name", "twitter:image:alt"), "twitter:image:alt ma być taki sam jak og:image:alt").toBe(opisOg);
+		expect(trescMeta(html, "name", "twitter:image"), "twitter:image ma wskazywać ten sam plik co og:image").toBe(adres.toString());
+	});
 });
 
 describe("Schema.astro", () => {
@@ -176,5 +201,15 @@ describe("Schema.astro", () => {
 			{ "@type": "ListItem", position: 1, name: "Strona główna", item: "https://balansbieli.pl/" },
 			{ "@type": "ListItem", position: 2, name: "Galeria", item: "https://balansbieli.pl/galeria/" },
 		]);
+	});
+
+	test("BreadcrumbList od 2 pozycji: jedna pozycja i pusta tablica nie dają listy, a Person, firma i WebSite zostają", async () => {
+		// Google wymaga co najmniej dwóch pozycji (jedna zdarza się na stronie głównej i w ArticleLayout bez tytułu).
+		for (const breadcrumbs of [[{ name: "Strona główna", url: "/" }], []]) {
+			const html = await wyrenderuj(Schema, { breadcrumbs }, "https://balansbieli.pl/");
+			const typy = daneJsonLd(html).map((dane) => dane["@type"]);
+			expect(typy, `Lista breadcrumbs o długości ${breadcrumbs.length} nie może dać BreadcrumbList`).not.toContain("BreadcrumbList");
+			expect(typy).toEqual(expect.arrayContaining(["Person", "ProfessionalService", "WebSite"]));
+		}
 	});
 });

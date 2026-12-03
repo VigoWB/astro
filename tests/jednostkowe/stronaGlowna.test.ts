@@ -300,4 +300,55 @@ describe("wybierzWyroznione", () => {
 		expect(wynik).not.toContain(bohater?.zdjecie);
 		expect(nazwy(wynik)).toEqual(["z2", "z3"]);
 	});
+
+	// Zastępstwo (pierwsze zdjęcia z galerii) tylko wtedy, gdy NIKT nie jest wyróżniony. Gdy jedyne wyróżnione
+	// zdjęcie stoi na pierwszym ekranie, sekcja zostaje pusta (index.astro ją ukrywa) i dostaje właściwe ostrzeżenie.
+	test("jedyne wyróżnione zdjęcie jest pominięte → pusta lista i jedno ostrzeżenie o ukrytej sekcji, bez ostrzeżenia o braku „wyroznione”", () => {
+		const ostrzezenia = podgladOstrzezen();
+		const zdjecia = lista(4, (i) => ({ wyroznione: i === 0 }));
+
+		const wynik = wybierzWyroznione(zdjecia, zdjecia[0]);
+
+		expect(wynik).toEqual([]);
+		expect(ostrzezenia).toHaveBeenCalledTimes(1);
+		const komunikat = ostrzezenia.mock.calls[0][0];
+		expect(komunikat).toContain("sekcja „Wybrane prace” jest ukryta");
+		expect(komunikat).not.toContain('żadne zdjęcie nie ma ustawionego "wyroznione"');
+		expect(komunikat).toBe(
+			'index: jedyne zdjęcie z "wyroznione" stoi już na pierwszym ekranie (suwak albo „Pokaż przed”) — sekcja „Wybrane prace” jest ukryta (npm run sync-images -- --wyroznij, żeby wyróżnić więcej zdjęć).'
+		);
+	});
+
+	test("razem z wybierzBohatera: jedyne wyróżnione zdjęcie jest też parą do suwaka → jest bohaterem, a „Wybrane prace” są puste", () => {
+		const ostrzezenia = podgladOstrzezen();
+		// „Przed” i „po” mają te same proporcje (3:2), więc para działa jako suwak i nie ma ostrzeżeń od wybierzBohatera.
+		const para = zdjecie({
+			nazwa: "para",
+			po: { szerokosc: 1500, wysokosc: 1000 },
+			przed: { szerokosc: 3000, wysokosc: 2000 },
+			wyroznione: true,
+			paraSuwaka: true,
+		});
+		const zdjecia = [zdjecie({ nazwa: "inne-1" }), para, zdjecie({ nazwa: "inne-2" })];
+
+		const bohater = wybierzBohatera(zdjecia);
+		const wynik = wybierzWyroznione(zdjecia, bohater?.zdjecie);
+
+		expect(bohater).toEqual({ zdjecie: para, trybSuwaka: true });
+		expect(bohater?.zdjecie).toBe(para);
+		expect(wynik).toEqual([]);
+		// Dokładnie jedno ostrzeżenie (o ukrytej sekcji): bez zastępczych zdjęć „inne-1” i „inne-2” i bez fałszywego „żadne nie jest wyróżnione”.
+		expect(ostrzezenia).toHaveBeenCalledTimes(1);
+		expect(ostrzezenia.mock.calls[0][0]).toContain("sekcja „Wybrane prace” jest ukryta");
+	});
+
+	test("dwa wyróżnione, jedno pominięte → zostaje drugie, bez ostrzeżeń", () => {
+		const ostrzezenia = podgladOstrzezen();
+		const zdjecia = lista(4, (i) => ({ wyroznione: i === 0 || i === 2 }));
+
+		const wynik = wybierzWyroznione(zdjecia, zdjecia[0]);
+
+		expect(nazwy(wynik)).toEqual(["z2"]);
+		expect(ostrzezenia).not.toHaveBeenCalled();
+	});
 });

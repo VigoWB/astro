@@ -9,11 +9,13 @@ import { test, expect, STRONY, STRONA_OFFLINE } from './pomocnicze';
 
 function wczytajDomyslne(): { tytul: string; opis: string } {
 	const layout = readFileSync(join(process.cwd(), 'src', 'layouts', 'Layout.astro'), 'utf8');
-	const tytul = layout.match(/\btitle\s*\?\?\s*(["'])(.+?)\1/);
-	const opis = layout.match(/\bdescription\s*\?\?\s*(["'])(.+?)\1/);
+	// Zapis z destrukturyzacji `const { title = "…", description = "…", … } = Astro.props`: nazwa na początku linii
+	// (flaga m), żeby wyrażenie nie złapało innego `title` w pliku, np. `apple-mobile-web-app-title`.
+	const tytul = layout.match(/^\s*title\s*=\s*(["'])(.+?)\1\s*,/m);
+	const opis = layout.match(/^\s*description\s*=\s*(["'])(.+?)\1\s*,/m);
 	if (!tytul || !opis) {
 		throw new Error(
-			'Nie znalazłem domyślnego tytułu albo opisu w src/layouts/Layout.astro (oczekuję zapisów `title ?? "…"` i `description ?? "…"`). Czy ktoś przeredagował Layout? Popraw wczytajDomyslne() w tests/seo.spec.ts.'
+			'Nie znalazłem domyślnego tytułu albo opisu w src/layouts/Layout.astro (oczekuję zapisów `title = "…",` i `description = "…",` w destrukturyzacji `Astro.props`, każdy w osobnej linii). Czy ktoś przeredagował Layout? Popraw wczytajDomyslne() w tests/seo.spec.ts.'
 		);
 	}
 	return { tytul: tytul[2], opis: opis[2] };
@@ -63,4 +65,33 @@ test('SEO: tytuły i opisy stron są unikalne', async ({ page }) => {
 	// expect.soft: gdy powtarzają się i tytuły, i opisy, test pokazuje oba błędy naraz.
 	expect.soft(powtorzone(tytuly), 'Te strony mają ten sam tytuł — w Google wyglądałyby tak samo (błąd SEO)').toEqual([]);
 	expect.soft(powtorzone(opisy), 'Te strony mają ten sam opis — w Google wyglądałyby tak samo (błąd SEO)').toEqual([]);
+});
+
+// Google wymaga w BreadcrumbList co najmniej dwóch pozycji (Schema.astro pomija krótszą listę). Strona główna
+// nie przekazuje ścieżki wcale, a strona offline (statyczny plik z public/) i 404 mogą jej nie mieć.
+test('SEO: BreadcrumbList — na „/” go nie ma, a każda strona, która go ma, ma co najmniej 2 pozycje', async ({ page }) => {
+	const dlugosciList: Record<string, number[]> = {};
+
+	for (const adres of STRONY) {
+		await page.goto(adres);
+		dlugosciList[adres] = await page.evaluate(() =>
+			[...document.querySelectorAll('script[type="application/ld+json"]')]
+				.map((znacznik) => JSON.parse(znacznik.textContent ?? 'null'))
+				.filter((dane) => dane?.['@type'] === 'BreadcrumbList')
+				.map((dane) => (Array.isArray(dane.itemListElement) ? dane.itemListElement.length : 0))
+		);
+	}
+
+	expect.soft(dlugosciList['/'], '„/”: strona główna nie ma mieć BreadcrumbList (jedna pozycja to dla Google błąd)').toEqual([]);
+	for (const [adres, dlugosci] of Object.entries(dlugosciList)) {
+		expect.soft(dlugosci.length, `${adres}: ma być co najwyżej jeden BreadcrumbList`).toBeLessThanOrEqual(1);
+		for (const dlugosc of dlugosci) {
+			expect.soft(dlugosc, `${adres}: BreadcrumbList ma mieć co najmniej 2 pozycje`).toBeGreaterThanOrEqual(2);
+		}
+	}
+	// Bez tego test przeszedłby też wtedy, gdyby BreadcrumbList zniknął z całego serwisu.
+	expect(
+		Object.values(dlugosciList).some((dlugosci) => dlugosci.length > 0),
+		'Żadna strona nie ma BreadcrumbList — test niczego by nie sprawdził'
+	).toBe(true);
 });

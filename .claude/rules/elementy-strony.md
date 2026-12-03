@@ -6,7 +6,7 @@ paths:
 
 # Jak działają kluczowe elementy — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 9 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/` albo `public/`, a OpenCode — na starcie każdej sesji (`instructions` w `opencode.json`). Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 9 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/` albo `public/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 **Header.astro:** jeden nagłówek, dwa układy.
 - Telefon i tablet (do `lg`): pasek u góry. Na samej górze strony ma 96 px i logo 80 px; po przewinięciu (`scrollY > 8`) skrypt ustawia na `<header>` atrybut `data-zwiniety` i pasek zwija się do 60 px z logo 44 px (klasy `max-lg:group-data-zwiniety:*`, animacja tylko `motion-safe:`). W układzie strony `<header>` zajmuje zawsze 60 px + `mb-9`, a duży pasek (`absolute`) tylko nachodzi na ten odstęp — zwijanie nie przesuwa treści. Nie zamieniaj tego na zmianę wysokości samego `<header>`: przeglądarka koryguje wtedy przewinięcie i pasek zaczyna migać na granicy. Bez JavaScriptu hamburger jest schowany (`noscript:hidden`) — menu i tak by się nie otworzyło; na telefonie nawigację daje wtedy stopka (te same linki z `nav.ts`).

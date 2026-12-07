@@ -174,3 +174,47 @@ test('offline: /kontakt/ z parametrem ?zdjecie= otwiera się z pamięci, a pole 
 	// Skrypt formularza też jest z pamięci i czyta parametr z paska adresu.
 	await expect(page.getByTestId('contact-message')).toHaveValue('Interesuje mnie retusz podobny do: Test\n\n');
 });
+
+// Online produkcja przekierowuje /galeria na /galeria/ (kod 308), ale offline nie ma kogo zapytać o przekierowanie:
+// worker sam szuka kopii pod adresem z ukośnikiem na końcu (obsluzNawigacje w sw.js).
+test('offline: adres /galeria bez ukośnika na końcu otwiera zapisaną kopię /galeria/, a nie stronę „Jesteś offline”', async ({ page, context }) => {
+	await uruchomPodWorkerem(page);
+	// /galeria/ jest na liście POZOSTALE w sw.js, więc worker zapisał ją przy instalacji — tej wizyty test nie powtarza.
+
+	await context.route('**/*', (route) => route.abort('internetdisconnected'));
+
+	await page.goto('/galeria');
+	await expect(
+		page.getByRole('heading', { name: 'Galeria', level: 1 }),
+		'Adres /galeria (bez ukośnika) offline nie korzysta z kopii /galeria/ — sw.js, obsluzNawigacje szuka kopii tylko pod dokładnym adresem'
+	).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Jesteś offline' })).toHaveCount(0);
+});
+
+// Serwer odpowiada błędem (5xx), choć sieć działa: gdy strona jest w pamięci, worker oddaje kopię; gdy jej nie ma,
+// oddaje odpowiedź serwera (nie „Jesteś offline” — sieć przecież jest). 404 i inne statusy idą z sieci bez zmian.
+test('service worker: serwer odpowiada błędem 5xx — strona z pamięci pokazuje kopię, a strona spoza pamięci odpowiedź serwera', async ({ page, context }) => {
+	await uruchomPodWorkerem(page);
+
+	const awaria = '<!doctype html><html lang="pl"><head><meta charset="utf-8"><title>Awaria serwera</title></head><body><h1>Awaria serwera</h1></body></html>';
+	// STRONA_POZA_PAMIECIA nie ma na liście w sw.js i ten test nie może jej wcześniej odwiedzić — inaczej byłaby w pamięci.
+	for (const wzorzec of ['**/faq/', `**${STRONA_POZA_PAMIECIA}`]) {
+		await context.route(wzorzec, (route) => route.fulfill({ status: 503, contentType: 'text/html; charset=utf-8', body: awaria }));
+	}
+
+	// /faq/ jest w pamięci (zapisana przy instalacji workera): przy 503 ma być kopia, a nie strona błędu.
+	await page.goto('/faq/');
+	await expect(
+		page.getByRole('heading', { level: 1, name: 'Najczęstsze pytania' }),
+		'Serwer odpowiedział 503, a worker oddał stronę błędu zamiast zapisanej kopii /faq/ (sw.js, obsluzNawigacje)'
+	).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Awaria serwera' })).toHaveCount(0);
+
+	// Bez kopii w pamięci przeglądarka dostaje odpowiedź serwera: sieć działa, więc „Jesteś offline” byłoby nieprawdą.
+	await page.goto(STRONA_POZA_PAMIECIA);
+	await expect(
+		page.getByRole('heading', { level: 1, name: 'Awaria serwera' }),
+		'Serwer odpowiedział 503, a strony nie ma w pamięci — worker ma oddać odpowiedź serwera, nie stronę „Jesteś offline” (sw.js, obsluzNawigacje)'
+	).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Jesteś offline' })).toHaveCount(0);
+});

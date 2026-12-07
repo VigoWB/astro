@@ -71,10 +71,11 @@ src/
   styles/global.css        Tailwind v4, @theme (kolory), font Noto Sans
 tests/404.spec.ts, a11y.spec.ts, csp.spec.ts, dane-testowe.spec.ts, galeria.spec.ts, kontakt.spec.ts, naglowek.spec.ts, oferta.spec.ts, offline.spec.ts, pytania.spec.ts, seo.spec.ts, sitemapa.spec.ts, suwak.spec.ts; pomocnicze.ts (funkcje dla testów i `test` z automatyczną atrapą statystyk Cloudflare)
 tests/strony.ts            wspólna lista stron STRONY i STRONA_POZA_PAMIECIA (strona tylko z buildu testowego) — bez importów, czytają ją i Vitest, i Playwright (przez pomocnicze.ts)
+tests/naglowki.ts          czytanie public/_headers reguła po regule (`parsujNaglowki`, `wczytajNaglowki`) — bez importów z Playwrighta, czytają je i Vitest, i Playwright (csp.spec.ts)
 tests/dane/galeria.json    dane testowe galerii (edytowane ręcznie) — z nich powstaje strona do testów
 tests/piexifjs.d.ts   typy dla piexifjs (paczka ich nie ma) — tylko dla testu EXIF-u
-tests/jednostkowe/         testy jednostkowe Vitesta (*.test.ts): dane-galerii.test.ts (oba galeria.json mają te same pola), exif.test.ts, kategorie.test.ts, nawigacja.test.ts, odmiana.test.ts, stronaGlowna.test.ts, strony.test.ts (public/sw.js i lighthouserc.json zgodne z listą STRONY), sync-images.test.ts, zapytanie.test.ts
-tests/integracyjne/        testy integracyjne Vitesta (*.test.ts): galeria.test.ts (src/lib/galeria.ts z atrapą R2), porownanie-suwak.test.ts, seo-i-schema.test.ts, sync-images.test.ts
+tests/jednostkowe/         testy jednostkowe Vitesta (*.test.ts): dane-galerii.test.ts (oba galeria.json mają te same pola), exif.test.ts, kategorie.test.ts, naglowki.test.ts (public/_headers: nagłówki bezpieczeństwa i CSP tylko pod regułą /*), nawigacja.test.ts, odmiana.test.ts, stronaGlowna.test.ts, strony.test.ts (public/sw.js i lighthouserc.json zgodne z listą STRONY), sync-images.test.ts, zapytanie.test.ts
+tests/integracyjne/        testy integracyjne Vitesta (*.test.ts): galeria.test.ts (src/lib/galeria.ts z atrapą R2), porownanie-suwak.test.ts, seo-i-schema.test.ts, service-worker.test.ts (prawdziwy public/sw.js w node:vm z atrapami caches, fetch i zdarzeń), sync-images.test.ts
 vitest.config.ts           konfiguracja Vitesta: dwa projekty, „jednostkowe” i „integracyjne”
 images/, data/galeria.db   TYLKO na moim komputerze, poza gitem
 ```

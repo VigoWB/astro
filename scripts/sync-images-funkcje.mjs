@@ -3,8 +3,8 @@
  *
  * Czyste funkcje skryptu sync-images: nazwy par przed/po, wybór plików z images/, odpowiedź na pytanie
  * o brak „przed”, klucze R2 i podpowiedzi do błędów R2, opcje wiersza poleceń,
- * numery w --wyroznij, czyszczenie plików do R2 (biała lista metadanych, porównanie pikseli)
- * i zamiana galeria.json ↔ baza SQLite.
+ * numery w --wyroznij, wymiary i dane z aparatu do bazy (z wyniku sharp i exifr), czyszczenie plików do R2
+ * (biała lista metadanych, porównanie pikseli) i zamiana galeria.json ↔ baza SQLite (też zapis po --podmien).
  * Importują go scripts/sync-images.mjs, scripts/sprawdz-czyszczenie.mjs i testy Vitesta
  * (tests/jednostkowe/sync-images.test.ts, tests/integracyjne/sync-images.test.ts,
  * tests/integracyjne/galeria.test.ts).
@@ -372,6 +372,89 @@ export function liczbaLubNull(wartosc) {
  */
 export function tekstLubNull(wartosc) {
   return typeof wartosc === 'string' && wartosc.trim() ? wartosc.trim() : null;
+}
+
+// --- Wymiary i dane z aparatu do bazy ---
+
+// Wymiary czytamy z samego pliku (sharp), a nie z EXIF: po eksporcie z Lightroom/Photoshopa
+// EXIF bywa pusty albo nieaktualny po kadrowaniu. Sam odczyt (sharp(…).metadata()) robi
+// scripts/sync-images.mjs, tu jest tylko to, co dzieje się z jego wynikiem.
+/**
+ * Szerokość i wysokość zdjęcia z metadanych sharp, tak jak widzi je przeglądarka (z uwzględnieniem
+ * obrotu — komentarz przy warunku w kodzie). Rzuca błąd, gdy w metadanych brakuje szerokości albo wysokości.
+ * @param {{ width?: number, height?: number, orientation?: number }} meta wynik sharp(…).metadata()
+ * @returns {{ szerokosc: number, wysokosc: number }}
+ */
+export function wymiaryZMetadanych(meta) {
+  let { width, height } = meta;
+
+  if (!width || !height) {
+    throw new Error('nie udało się odczytać wymiarów pliku');
+  }
+
+  // Orientacja EXIF 5–8 oznacza zdjęcie obrócone o 90° — po wyświetleniu
+  // w przeglądarce szerokość i wysokość zamieniają się miejscami.
+  if (meta.orientation && meta.orientation >= 5) {
+    [width, height] = [height, width];
+  }
+
+  return { szerokosc: width, wysokosc: height };
+}
+
+/**
+ * @typedef {{
+ *   iso: number | null, przyslona: number | null, ogniskowa: number | null, czas_naswietlania: number | null,
+ *   data_wykonania: string | null, make: string | null, model: string | null, lens_model: string | null
+ * }} ExifDoBazy
+ */
+
+/**
+ * Pola z odczytu exifr zamienione na pola bazy (kolumny tabeli zdjęcia). Pole, którego nie ma albo
+ * które ma zły typ, daje null (liczbaLubNull, tekstLubNull). Datę wykonania zostawiamy tylko z lat
+ * od 1990 do roku z `teraz` + 1, jako tekst ISO; inna albo niepoprawna daje null.
+ * @param {{ ISO?: unknown, FNumber?: unknown, FocalLength?: unknown, ExposureTime?: unknown, CreateDate?: any,
+ *   Make?: unknown, Model?: unknown, LensModel?: unknown }} exif wynik exifr.parse() (puste {} gdy brak EXIF-u)
+ * @param {Date} [teraz] bieżący czas — parametr tylko po to, żeby test nie zależał od dzisiejszej daty
+ * @returns {ExifDoBazy}
+ */
+export function exifDoBazy(exif, teraz = new Date()) {
+  // Aparat bez ustawionego zegara zapisuje datę "0000:00:00 00:00:00", z której exifr
+  // robi rok 1899 — taką (i każdą inną spoza rozsądnego zakresu) datę pomijamy.
+  const data = exif.CreateDate ? new Date(exif.CreateDate) : null;
+  const rok = data?.getFullYear();
+  const dataWykonania = rok >= 1990 && rok <= teraz.getFullYear() + 1 ? data.toISOString() : null;
+
+  return {
+    iso: liczbaLubNull(exif.ISO),
+    przyslona: liczbaLubNull(exif.FNumber),
+    ogniskowa: liczbaLubNull(exif.FocalLength),
+    czas_naswietlania: liczbaLubNull(exif.ExposureTime),
+    data_wykonania: dataWykonania,
+    make: tekstLubNull(exif.Make),
+    model: tekstLubNull(exif.Model),
+    lens_model: tekstLubNull(exif.LensModel),
+  };
+}
+
+// EXIF bierzemy przede wszystkim z "przed" (bliżej pliku z aparatu — "po" po eksporcie
+// z Photoshopa bywa bez EXIF-u), a pola, których tam brak, uzupełniamy z "po".
+// Dzięki temu "przed" bez EXIF-u nie kasuje danych, które ma "po" — i odwrotnie.
+/**
+ * Łączy EXIF pary plików: pola z „przed”, a puste (null albo undefined) uzupełnione z „po”. Wartość 0
+ * i pusty tekst nie są puste (`??=`), więc nie są uzupełniane. Brak któregoś z plików to null.
+ * @param {Record<string, any> | null | undefined} exifPrzed wynik exifDoBazy() dla „przed” albo null
+ * @param {Record<string, any> | null | undefined} exifPo wynik exifDoBazy() dla „po” albo null
+ * @returns {Record<string, any>}
+ */
+export function polaczExifPary(exifPrzed, exifPo) {
+  const wynik = {};
+  for (const exif of [exifPrzed, exifPo]) {
+    if (!exif) continue;
+    for (const [pole, wartosc] of Object.entries(exif)) {
+      wynik[pole] ??= wartosc;
+    }
+  }
+  return wynik;
 }
 
 // --- Czyszczenie pliku do R2 (biała lista) ---
@@ -961,6 +1044,44 @@ export function zapiszListeWBazie(db, lista, sciezka) {
     }
     throw new Error(`Nie udało się odtworzyć bazy z ${sciezka} (${err.message}). Plik nie został zmieniony.`);
   }
+}
+
+/**
+ * Zapis zdjęcia po --podmien: nazwa „przed”, klucze R2 i wymiary zawsze takie, jak przyszły; dane z aparatu
+ * tylko wtedy, gdy nowa wartość nie jest null — puste pole w nowym pliku (np. „po” z Photoshopa bez EXIF-u)
+ * nie kasuje tego, co już jest zapisane (COALESCE = "nowa wartość albo stara").
+ * @param {import('node:sqlite').DatabaseSync} db otwarta baza
+ * @param {{
+ *   nazwaPrzed: string | null, kluczPo: string | null, kluczPrzed: string | null,
+ *   wymiary: { szerokosc: number | null, wysokosc: number | null }, exif: ExifDoBazy, id: number
+ * }} dane nazwaPrzed — nazwa pliku „przed” do zapisania w bazie; wymiary i exif — z wymiaryZMetadanych()
+ *   i polaczExifPary(); id — id wiersza zdjęcia
+ * @returns {void}
+ */
+export function zapiszPodmianeWBazie(db, { nazwaPrzed, kluczPo, kluczPrzed, wymiary, exif, id }) {
+  db.prepare(`
+    UPDATE zdjecia SET
+      nazwa_pliku_przed = ?, r2_klucz = ?, r2_klucz_przed = ?, szerokosc = ?, wysokosc = ?,
+      iso = COALESCE(?, iso), przyslona = COALESCE(?, przyslona), ogniskowa = COALESCE(?, ogniskowa),
+      czas_naswietlania = COALESCE(?, czas_naswietlania), data_wykonania = COALESCE(?, data_wykonania),
+      make = COALESCE(?, make), model = COALESCE(?, model), lens_model = COALESCE(?, lens_model)
+    WHERE id = ?
+  `).run(
+    nazwaPrzed,
+    kluczPo,
+    kluczPrzed,
+    wymiary.szerokosc,
+    wymiary.wysokosc,
+    exif.iso,
+    exif.przyslona,
+    exif.ogniskowa,
+    exif.czas_naswietlania,
+    exif.data_wykonania,
+    exif.make,
+    exif.model,
+    exif.lens_model,
+    id
+  );
 }
 
 /**

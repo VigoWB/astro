@@ -16,6 +16,7 @@ import {
 	wczytajListe,
 	wyczyscExifDoR2,
 	zapiszListeWBazie,
+	zapiszPodmianeWBazie,
 } from "../../scripts/sync-images-funkcje.mjs";
 
 // Funkcje sync-images razem z prawdziwymi bibliotekami: czyszczenie plików do R2 na prawdziwych JPG-ach
@@ -266,6 +267,37 @@ function exifII(): Buffer {
 
 async function zdjecieZExifII(): Promise<Buffer> {
 	return wstaw(await obraz(60, 40, 9).jpeg().toBuffer(), 2, segment(0xe1, exifII()));
+}
+
+// EXIF z exifII() z poprawką w bajtach: uszkodzenia (L4) i powtórzone tagi (L5). Położenia w TIFF-ie (patrz exifII()):
+// IFD0 pod 8 (liczba wpisów w 8–9, wpisy co 12 B od 10), kolejno: Orientation, Make, Model, Artist, wskaźnik Exif i wskaźnik GPS,
+// za nimi 4 B „następny katalog” (pod 82, tam zaczynałby się 1st IFD z miniaturą). Katalog Exif pod 122 (LensModel w 124,
+// DateTimeOriginal w 136), katalog GPS pod 190. Wpis ma: numer pola @0, typ @2, liczbę wartości @4, wartość albo jej offset @8.
+// Napisy w pliku: „Canon” pod 87 (6 B), „EOS R6 Mark II” pod 93 (15 B), „AUTOR-ARTIST” pod 108 (13 B), „RF50mm F1.8 STM” pod 153,
+// „2026:10:26 12:00:00” pod 169 (20 B). Koniec danych: 208.
+const WPIS = { orientation: 10, make: 22, model: 34, artist: 46, wskaznikExif: 58, wskaznikGps: 70 } as const;
+const NASTEPNY_PO_IFD0 = 82;
+const KATALOG_EXIF = 122;
+const WPIS_LENS_MODEL = 124;
+const WPIS_DATA_ORYGINALU = 136;
+const KATALOG_GPS = 190;
+
+type PoprawkaExif = (tiff: Buffer) => Buffer | void;
+
+// Poprawka zmienia bajty w miejscu (tiff to widok na te same bajty) albo zwraca dłuższy TIFF, który zastępuje oryginalny.
+async function zdjecieZPoprawionymExif(popraw: PoprawkaExif): Promise<Buffer> {
+	const exif = exifII();
+	const nowy = popraw(exif.subarray(6));
+	const segmentExif = nowy ? Buffer.concat([exif.subarray(0, 6), nowy]) : exif;
+	return wstaw(await obraz(60, 40, 9).jpeg().toBuffer(), 2, segment(0xe1, segmentExif));
+}
+
+// Wpis katalogu zapisany od nowa pod offsetem `p` (kolejność bajtów II, jak w exifII()).
+function ustawWpis(t: Buffer, p: number, pole: number, typ: number, ile: number, wartosc: number) {
+	t.writeUInt16LE(pole, p);
+	t.writeUInt16LE(typ, p + 2);
+	t.writeUInt32LE(ile, p + 4);
+	t.writeUInt32LE(wartosc, p + 8);
 }
 
 // Mały JPEG złożony ręcznie: szary 16×8, 2 bloki, DRI = 1, więc w danych skanu jest znacznik RST0.
@@ -532,6 +564,123 @@ describe("wyczyscExifDoR2()", () => {
 	});
 });
 
+// --- Uszkodzony EXIF (L4) ---
+// Plik z uszkodzonym EXIF-em nie idzie do R2, a błąd mówi, co jest nie tak. Każdy przypadek psuje dokładnie jedno miejsce w EXIF-ie
+// z exifII() — osobna kontrola w czyszczeniu. Powód jest w komunikacie, więc zły błąd (np. RangeError z Buffera po wyjściu poza dane)
+// też zaczerwieni test. Typ pola 99 jest nieznany; typu 129 (UTF-8 z EXIF-u 3.0) celowo tu nie ma — to zmiana z punktu 16 Roadmapy.
+
+describe("wyczyscExifDoR2(): uszkodzony EXIF", () => {
+	const PRZYPADKI: [string, PoprawkaExif, string][] = [
+		["L4a: nagłówek TIFF ma 43 zamiast 42", (t) => void t.writeUInt16LE(43, 2), "uszkodzony EXIF: brak nagłówka TIFF"],
+		["L4b: IFD0 poza danymi", (t) => void t.writeUInt32LE(5000, 4), "uszkodzony EXIF: katalog poza danymi"],
+		["L4b: IFD0 pod offsetem 4 (przed końcem nagłówka)", (t) => void t.writeUInt32LE(4, 4), "uszkodzony EXIF: katalog poza danymi"],
+		["L4b: liczba wpisów IFD0 sięga za koniec danych", (t) => void t.writeUInt16LE(1000, 8), "uszkodzony EXIF: katalog poza danymi"],
+		["L4b: wskaźnik katalogu Exif poza danymi", (t) => void t.writeUInt32LE(5000, WPIS.wskaznikExif + 8), "uszkodzony EXIF: katalog poza danymi"],
+		["L4b: liczba wpisów katalogu Exif sięga za koniec danych", (t) => void t.writeUInt16LE(1000, KATALOG_EXIF), "uszkodzony EXIF: katalog poza danymi"],
+		["L4c: wartość pola z IFD0 poza danymi", (t) => void t.writeUInt32LE(5000, WPIS.make + 8), "uszkodzony EXIF: wartość pola 0x10f poza danymi"],
+		["L4c: wartość pola z IFD0 pod offsetem 4", (t) => void t.writeUInt32LE(4, WPIS.make + 8), "uszkodzony EXIF: wartość pola 0x10f poza danymi"],
+		["L4c: wartość pola z katalogu Exif poza danymi", (t) => void t.writeUInt32LE(5000, WPIS_LENS_MODEL + 8), "uszkodzony EXIF: wartość pola 0xa434 poza danymi"],
+		["L4d: nieznany typ pola z IFD0", (t) => void t.writeUInt16LE(99, WPIS.make + 2), "uszkodzony EXIF: pole 0x10f ma nieznany typ 99"],
+		["L4d: nieznany typ pola z katalogu Exif", (t) => void t.writeUInt16LE(99, WPIS_LENS_MODEL + 2), "uszkodzony EXIF: pole 0xa434 ma nieznany typ 99"],
+	];
+
+	test("strażnik: ten sam plik bez uszkodzenia czyści się bez błędu", async () => {
+		const plik = await zdjecieZPoprawionymExif(() => {});
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).not.toThrow();
+	});
+
+	test.each(PRZYPADKI)("%s: czytelny błąd czyszczenia, plik nie idzie do R2", async (_, popraw, powod) => {
+		const plik = await zdjecieZPoprawionymExif(popraw);
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(`nie udało się wyczyścić pliku (${powod})`);
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow("nie wysyłam pliku");
+	});
+
+	test("skrypt się nie wysypuje: sprawdzCzyszczenie zwraca Błąd i problem, plikiDoWgrania odrzuca bez znaku wodnego", async () => {
+		const plik = await zdjecieZPoprawionymExif(PRZYPADKI[0][1]);
+		const wynik = await sprawdzCzyszczenie(plik, "DSC_1.jpg", { dekoduj: dekoderPikseli(sharp), exifr });
+		expect(wynik.problem).toBe(true);
+		expect(wynik.linie).toEqual([expect.stringMatching(/^Błąd: nie udało się wyczyścić pliku \(uszkodzony EXIF: brak nagłówka TIFF\)/)]);
+
+		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow("uszkodzony EXIF: brak nagłówka TIFF");
+		expect(nalozZnak).not.toHaveBeenCalled();
+	});
+
+	// Czyszczenie czyta tylko IFD0 i katalog Exif (komentarz nad polaExifZBialejListy w module): GPS i miniatura (1st IFD) mogą być
+	// uszkodzone, a plik i tak się czyści — ich i tak nie zostawiamy.
+	test("L4: uszkodzony katalog GPS i wskaźnik 1st IFD nie przeszkadzają", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			t.writeUInt32LE(5000, WPIS.wskaznikGps + 8); // wskaźnik GPS poza danymi
+			t.writeUInt16LE(60000, KATALOG_GPS); // i liczba wpisów katalogu GPS za koniec danych
+			t.writeUInt32LE(0xfffffff0, NASTEPNY_PO_IFD0); // „następny katalog” po IFD0 (miniatura) wskazuje w próżnię
+		});
+		const czysty = wyczyscExifDoR2(plik, KLUCZ);
+		const dane = await exifr.parse(czysty, { gps: true, translateValues: false, mergeOutput: false });
+		expect(dane.ifd0).toEqual({ Make: "Canon", Model: "EOS R6 Mark II", Orientation: 6 });
+		expect(dane.exif.LensModel).toBe("RF50mm F1.8 STM");
+		expect(dane.gps).toBeUndefined();
+		expect(czysty.includes("AUTOR-ARTIST")).toBe(false);
+	});
+});
+
+// --- Podwójny tag: wygrywa pierwszy (L5) ---
+// Ten sam tag dwa razy w jednym katalogu albo dwa wskaźniki katalogu Exif: do czystego pliku idzie wartość z pierwszego wpisu
+// (tak samo czytają to programy, które czytają od początku), a drugiej nie ma w pliku.
+
+describe("wyczyscExifDoR2(): podwójny tag", () => {
+	const CANON = { offset: 87, ile: 6 }; // „Canon”
+	const AUTOR = { offset: 108, ile: 13 }; // „AUTOR-ARTIST” (napis-wartownik)
+
+	test.each([
+		["L5a: Make dwa razy w IFD0, pierwszy „Canon”", CANON, AUTOR, "Canon", "AUTOR-ARTIST"],
+		["L5a: Make dwa razy w IFD0, pierwszy „AUTOR-ARTIST”", AUTOR, CANON, "AUTOR-ARTIST", "Canon"],
+	])("%s: zostaje pierwszy", async (_, pierwszy, drugi, oczekiwany, odrzucony) => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			ustawWpis(t, WPIS.make, 0x010f, 2, pierwszy.ile, pierwszy.offset);
+			ustawWpis(t, WPIS.artist, 0x010f, 2, drugi.ile, drugi.offset); // zamiast Artist drugi Make
+		});
+		const czysty = wyczyscExifDoR2(plik, KLUCZ);
+		const dane = await exifr.parse(czysty, { translateValues: false, mergeOutput: false });
+		expect(dane.ifd0).toEqual({ Make: oczekiwany, Model: "EOS R6 Mark II", Orientation: 6 });
+		expect(czysty.includes(odrzucony)).toBe(false);
+	});
+
+	test("L5a: LensModel dwa razy w katalogu Exif: zostaje pierwszy", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			ustawWpis(t, WPIS_DATA_ORYGINALU, 0xa434, 2, 20, 169); // zamiast daty drugi LensModel: „2026:10:26 12:00:00”
+		});
+		const czysty = wyczyscExifDoR2(plik, KLUCZ);
+		const dane = await exifr.parse(czysty, { translateValues: false, mergeOutput: false });
+		expect(dane.exif.LensModel).toBe("RF50mm F1.8 STM");
+		expect(czysty.includes("2026:10:26 12:00:00")).toBe(false);
+	});
+
+	// Dwa wskaźniki katalogu Exif w IFD0: drugi katalog (pod 208) ma własny LensModel.
+	const DRUGI_KATALOG_EXIF = 208;
+	const zDrugimKatalogiem = (pierwszyWskaznik: number, drugiWskaznik: number): PoprawkaExif => (tiff) => {
+		const t = Buffer.alloc(241);
+		tiff.copy(t);
+		t.writeUInt16LE(1, DRUGI_KATALOG_EXIF); // jeden wpis: LensModel „DRUGI-OBIEKTYW”, napis pod 226
+		ustawWpis(t, DRUGI_KATALOG_EXIF + 2, 0xa434, 2, 15, 226);
+		t.write("DRUGI-OBIEKTYW\x00", 226, "latin1");
+		ustawWpis(t, WPIS.wskaznikExif, 0x8769, 4, 1, pierwszyWskaznik);
+		ustawWpis(t, WPIS.wskaznikGps, 0x8769, 4, 1, drugiWskaznik); // zamiast wskaźnika GPS drugi wskaźnik Exif
+		return t;
+	};
+
+	test.each([
+		["L5b: pierwszy wskaźnik Exif do katalogu z „RF50mm F1.8 STM”", KATALOG_EXIF, DRUGI_KATALOG_EXIF, "RF50mm F1.8 STM", "DRUGI-OBIEKTYW", [0x9003, 0xa434]],
+		["L5b: pierwszy wskaźnik Exif do katalogu z „DRUGI-OBIEKTYW”", DRUGI_KATALOG_EXIF, KATALOG_EXIF, "DRUGI-OBIEKTYW", "RF50mm F1.8 STM", [0xa434]],
+	])("%s: zostaje katalog z pierwszego wskaźnika, drugiego nie ma w pliku", async (_, pierwszy, drugi, oczekiwany, odrzucony, polaExif) => {
+		const plik = await zdjecieZPoprawionymExif(zDrugimKatalogiem(pierwszy, drugi));
+		const czysty = wyczyscExifDoR2(plik, KLUCZ);
+		const dane = await exifr.parse(czysty, { translateValues: false, mergeOutput: false });
+		expect(dane.exif.LensModel).toBe(oczekiwany);
+		expect(czysty.includes(odrzucony)).toBe(false);
+		expect(katalogiExif(czysty).pola.exif).toEqual(polaExif); // pola tylko z jednego katalogu, bez domieszki z drugiego
+	});
+});
+
 // --- Pliki do R2: czyszczenie, porównanie, znak wodny ---
 
 describe("plikiDoWgrania()", () => {
@@ -596,10 +745,64 @@ describe("plikiDoWgrania()", () => {
 	});
 });
 
+// --- Dekoder pikseli na prawdziwym sharp (L1) ---
+// To jedyny strażnik obrotu w czasie działania: bez orientacji z pliku zmieniony obrót wyglądałby jak „bez zmian”.
+
+describe("dekoderPikseli() i pikseleIObrotBezZmian() na prawdziwym sharp", () => {
+	const dekoduj = dekoderPikseli(sharp);
+	const zObrotem = (podstawa: Buffer, orientacja: number) =>
+		zExif(podstawa, { "0th": { [piexif.ImageIFD.Orientation]: orientacja } });
+
+	test("dekoder zwraca orientację z pliku, wymiary zapisane w pliku i piksele", async () => {
+		const podstawa = await obraz(64, 48).jpeg().toBuffer();
+		for (const orientacja of [1, 3, 6, 8]) {
+			const wynik = await dekoduj(zObrotem(podstawa, orientacja));
+			expect(wynik.orientacja, `orientacja ${orientacja}`).toBe(orientacja);
+			expect([wynik.szerokosc, wynik.wysokosc]).toEqual([64, 48]); // sharp.raw() nie obraca, wymiary jak w pliku
+			expect(wynik.piksele.length).toBe(64 * 48 * 3);
+		}
+	});
+
+	test("plik bez EXIF-u: orientacja undefined", async () => {
+		expect((await dekoduj(await obraz(64, 48).jpeg().toBuffer())).orientacja).toBeUndefined();
+	});
+
+	test("zdjęcie z aparatu z obrotem 6: dekoder widzi 6", async () => {
+		expect((await dekoduj(Z_APARATU)).orientacja).toBe(6);
+	});
+
+	// Te same piksele, różny tylko znacznik obrotu: piexif.insert nie rusza danych obrazu.
+	test("ten sam obraz z obrotem 6 i bez EXIF-u: obrót zmieniony", async () => {
+		const podstawa = await obraz(64, 48).jpeg().toBuffer();
+		const z6 = zObrotem(podstawa, 6);
+		expect(await pikseleIObrotBezZmian(z6, podstawa, dekoduj)).toBe(false);
+		expect(await pikseleIObrotBezZmian(podstawa, z6, dekoduj)).toBe(false);
+	});
+
+	test("ten sam obraz z obrotem 6 i 8: obrót zmieniony", async () => {
+		const podstawa = await obraz(64, 48).jpeg().toBuffer();
+		expect(await pikseleIObrotBezZmian(zObrotem(podstawa, 6), zObrotem(podstawa, 8), dekoduj)).toBe(false);
+	});
+
+	test("kontrola: ten sam obraz z tym samym obrotem — bez zmian", async () => {
+		const podstawa = await obraz(64, 48).jpeg().toBuffer();
+		expect(await pikseleIObrotBezZmian(zObrotem(podstawa, 6), zObrotem(podstawa, 6), dekoduj)).toBe(true);
+		expect(await pikseleIObrotBezZmian(podstawa, podstawa, dekoduj)).toBe(true);
+	});
+
+	test("inne piksele przy tym samym obrocie: zmienione", async () => {
+		const jeden = zObrotem(await obraz(64, 48, 1).jpeg().toBuffer(), 6);
+		const drugi = zObrotem(await obraz(64, 48, 2).jpeg().toBuffer(), 6);
+		expect(await pikseleIObrotBezZmian(jeden, drugi, dekoduj)).toBe(false);
+	});
+});
+
 // --- Logika scripts/sprawdz-czyszczenie.mjs (sam skrypt uruchamia tylko Wiktor) ---
 
 describe("sprawdzCzyszczenie()", () => {
 	const zaleznosci = { dekoduj: dekoderPikseli(sharp), exifr };
+	const GPS_ZNALEZIONE = { latitude: 52.4, longitude: 16.9 };
+	const GPS_TEKST = '{"latitude":52.4,"longitude":16.9}';
 
 	test("plik do wyczyszczenia: segmenty, GPS, co zostaje i porównanie — bez problemu", async () => {
 		const czysty = wyczyscExifDoR2(Z_APARATU, KLUCZ);
@@ -632,6 +835,42 @@ describe("sprawdzCzyszczenie()", () => {
 		const { linie, problem } = await sprawdzCzyszczenie(Z_APARATU, "DSC_1.jpg", { dekoduj, exifr });
 		expect(problem).toBe(true);
 		expect(linie.at(-1)).toBe("Piksele i obrót bez zmian: NIE");
+	});
+
+	// L2: prawdziwy czysty plik nie ma GPS, więc exifr dostaje atrapę, która coś znajduje. Liczy się, że sprawdzCzyszczenie
+	// pyta o GPS oryginał i potem plik po czyszczeniu, a GPS znaleziony po czyszczeniu to problem — nawet gdy piksele są bez zmian.
+	test.each([
+		["GPS przed i po", GPS_ZNALEZIONE, GPS_ZNALEZIONE, true, `GPS przed: ${GPS_TEKST} | po: ${GPS_TEKST}`],
+		["GPS tylko po czyszczeniu", undefined, GPS_ZNALEZIONE, true, `GPS przed: brak | po: ${GPS_TEKST}`],
+		["GPS tylko przed czyszczeniem", GPS_ZNALEZIONE, undefined, false, `GPS przed: ${GPS_TEKST} | po: brak`],
+		["brak GPS", undefined, undefined, false, "GPS przed: brak | po: brak"],
+	])("L2: %s", async (_, gpsPrzed, gpsPo, problemOczekiwany, liniaGps) => {
+		const czysty = wyczyscExifDoR2(Z_APARATU, KLUCZ);
+		// Typy exifr nie dopuszczają undefined z gps(), a prawdziwy exifr zwraca go, gdy w pliku nie ma GPS — stąd rzutowanie.
+		const gps = vi.fn(async (bufor: unknown) => ((bufor as Buffer).equals(czysty) ? gpsPo : gpsPrzed) as typeof GPS_ZNALEZIONE);
+		const { linie, problem } = await sprawdzCzyszczenie(Z_APARATU, "DSC_1.jpg", { dekoduj: dekoderPikseli(sharp), exifr: { gps, parse: exifr.parse } });
+		expect(linie).toContain(liniaGps);
+		expect(linie.at(-1)).toBe("Piksele i obrót bez zmian: tak"); // piksele nie są powodem problemu — decyduje sam GPS
+		expect(problem).toBe(problemOczekiwany);
+		expect(gps).toHaveBeenCalledTimes(2);
+	});
+
+	// L3: „Zostaje” ma pokazać wszystko, co exifr znajdzie w pliku po czyszczeniu, także miniaturę (1st IFD), Interop, XMP i IPTC.
+	// Prawdziwy czysty plik ich nie ma, więc exifr dostaje „po czyszczeniu” plik z tymi blokami: liczy się, jakie opcje poda mu skrypt.
+	test("L3: „Zostaje” pokazuje też 1st IFD, Interop, XMP i IPTC", async () => {
+		const exifrZPozostalosciami = {
+			gps: exifr.gps,
+			parse: ((_czysty: Buffer, opcje: object) => exifr.parse(Z_APARATU, opcje)) as typeof exifr.parse,
+		};
+		const { linie } = await sprawdzCzyszczenie(Z_APARATU, "DSC_1.jpg", { dekoduj: dekoderPikseli(sharp), exifr: exifrZPozostalosciami });
+		const linia = linie.find((l) => l.startsWith("Zostaje: "));
+		expect(linia, "brak linii „Zostaje: …”").toBeDefined();
+		const zostaje = JSON.parse(linia!.slice("Zostaje: ".length));
+		expect(zostaje.ifd1, "1st IFD (miniatura)").toBeDefined();
+		expect(zostaje.interop.InteropIndex, "Interop").toBe("R03");
+		expect(zostaje.aux.SerialNumber, "XMP").toBe("XMP-SERIAL-777");
+		expect(zostaje.iptc.Byline, "IPTC").toBe("IPTC-AUTOR");
+		expect(Object.keys(zostaje), "bloki osobno (mergeOutput: false)").toEqual(expect.arrayContaining(["ifd0", "exif"]));
 	});
 });
 
@@ -747,6 +986,125 @@ describe("obieg galeria.json → baza → galeria.json", () => {
 
 		expect(() => zapiszListeWBazie(db, zPowtorzeniem, SCIEZKA)).toThrow("Nie udało się odtworzyć bazy");
 		expect(listaZBazy(db)).toEqual(LISTA_Z_GITA);
+	});
+});
+
+// --- Zapis po --podmien (M10c) ---
+
+describe("zapiszPodmianeWBazie()", () => {
+	const STARE = LISTA_Z_GITA[0]; // pełny EXIF, „przed”, 3000×2000
+	const DRUGIE = LISTA_Z_GITA[1];
+	const KOLUMNY_ZAPISU = "nazwa_pliku_przed, r2_klucz, r2_klucz_przed, szerokosc, wysokosc, iso, przyslona, ogniskowa, czas_naswietlania, data_wykonania, make, model, lens_model";
+
+	// Wiersz STARE tak, jak leży w bazie po obiegu z galeria.json — wpisany z ręki, nie odczytany z testowanej funkcji.
+	const STARY_WIERSZ = {
+		nazwa_pliku_przed: "przed_DSC_0001.jpg",
+		r2_klucz: "zdjecia/DSC_0001.jpg",
+		r2_klucz_przed: "zdjecia/przed_DSC_0001.jpg",
+		szerokosc: 3000,
+		wysokosc: 2000,
+		iso: 100,
+		przyslona: 5.6,
+		ogniskowa: 50,
+		czas_naswietlania: 0.004,
+		data_wykonania: "2026-10-26T12:00:00.000Z",
+		make: "NIKON CORPORATION",
+		model: "NIKON D7500",
+		lens_model: "50.0 mm f/1.4",
+	};
+	const EXIF_PUSTY = { iso: null, przyslona: null, ogniskowa: null, czas_naswietlania: null, data_wykonania: null, make: null, model: null, lens_model: null };
+
+	function bazaZeZdjeciami() {
+		const db = new DatabaseSync(":memory:");
+		zapiszListeWBazie(db, [STARE, DRUGIE], SCIEZKA);
+		const idZdjecia = (nazwa: string) => (db.prepare("SELECT id FROM zdjecia WHERE nazwa_pliku = ?").get(nazwa) as { id: number }).id;
+		const wiersz = (id: number) => ({ ...(db.prepare(`SELECT ${KOLUMNY_ZAPISU} FROM zdjecia WHERE id = ?`).get(id) as object) });
+		return { db, id: idZdjecia(STARE.nazwaPliku), idDrugiego: idZdjecia(DRUGIE.nazwaPliku), wiersz };
+	}
+
+	// Dane podmiany jak z podmienPlik(), gdy nic poza EXIF-em się nie zmieniło: te same nazwa, klucze i wymiary.
+	const bezZmianPozaExif = (id: number, exif: Record<string, number | string | null>) => ({
+		nazwaPrzed: "przed_DSC_0001.jpg",
+		kluczPo: "zdjecia/DSC_0001.jpg",
+		kluczPrzed: "zdjecia/przed_DSC_0001.jpg",
+		wymiary: { szerokosc: 3000, wysokosc: 2000 },
+		exif: { ...EXIF_PUSTY, ...exif } as typeof EXIF_PUSTY,
+		id,
+	});
+
+	test("strażnik: wiersz w bazie ma dane wpisane w teście", () => {
+		const { id, wiersz } = bazaZeZdjeciami();
+		expect(wiersz(id)).toEqual(STARY_WIERSZ);
+	});
+
+	// Dla każdej kolumny osobno: nowa wartość tylko w niej, w pozostałych null → zmienia się ona, reszta zostaje stara.
+	test.each([
+		["iso", 400],
+		["przyslona", 8],
+		["ogniskowa", 85],
+		["czas_naswietlania", 0.01],
+		["data_wykonania", "2026-11-01T08:30:00.000Z"],
+		["make", "CANON"],
+		["model", "EOS R6"],
+		["lens_model", "RF 85 mm"],
+	])("pole EXIF %s: niepusta wartość zmienia kolumnę, null w pozostałych zostawia stare", (kolumna, nowa) => {
+		const { db, id, wiersz } = bazaZeZdjeciami();
+		zapiszPodmianeWBazie(db, bezZmianPozaExif(id, { [kolumna]: nowa }));
+		expect(wiersz(id)).toEqual({ ...STARY_WIERSZ, [kolumna]: nowa });
+	});
+
+	test("część pól EXIF null: te zostają stare, niepuste się zmieniają", () => {
+		const { db, id, wiersz } = bazaZeZdjeciami();
+		zapiszPodmianeWBazie(db, bezZmianPozaExif(id, { przyslona: 8, czas_naswietlania: 0.01, model: "NIKON Z6" }));
+		expect(wiersz(id)).toEqual({ ...STARY_WIERSZ, przyslona: 8, czas_naswietlania: 0.01, model: "NIKON Z6" });
+	});
+
+	test("wszystkie pola EXIF null (nowy plik bez EXIF-u): dane z aparatu bez zmian", () => {
+		const { db, id, wiersz } = bazaZeZdjeciami();
+		zapiszPodmianeWBazie(db, bezZmianPozaExif(id, {}));
+		expect(wiersz(id)).toEqual(STARY_WIERSZ);
+	});
+
+	test("wszystkie pola EXIF niepuste: wszystkie zmienione", () => {
+		const { db, id, wiersz } = bazaZeZdjeciami();
+		const nowy = { iso: 400, przyslona: 8, ogniskowa: 85, czas_naswietlania: 0.01, data_wykonania: "2026-11-01T08:30:00.000Z", make: "CANON", model: "EOS R6", lens_model: "RF 85 mm" };
+		zapiszPodmianeWBazie(db, bezZmianPozaExif(id, nowy));
+		expect(wiersz(id)).toEqual({ ...STARY_WIERSZ, ...nowy });
+	});
+
+	test("nazwa „przed”, klucze i wymiary są zapisane zawsze tak, jak przyszły — także z EXIF-em null", () => {
+		const { db, id, wiersz } = bazaZeZdjeciami();
+		zapiszPodmianeWBazie(db, {
+			nazwaPrzed: "nowe_PRZED_DSC_0001.jpg",
+			kluczPo: "zdjecia/nowe_DSC_0001.jpg",
+			kluczPrzed: "zdjecia/nowe_PRZED_DSC_0001.jpg",
+			wymiary: { szerokosc: 2000, wysokosc: 3000 },
+			exif: EXIF_PUSTY,
+			id,
+		});
+		expect(wiersz(id)).toEqual({
+			...STARY_WIERSZ,
+			nazwa_pliku_przed: "nowe_PRZED_DSC_0001.jpg",
+			r2_klucz: "zdjecia/nowe_DSC_0001.jpg",
+			r2_klucz_przed: "zdjecia/nowe_PRZED_DSC_0001.jpg",
+			szerokosc: 2000,
+			wysokosc: 3000,
+		});
+	});
+
+	test("nazwa „przed”, klucz „przed” i wymiary null też są zapisane (bez COALESCE przy tych polach)", () => {
+		const { db, id, wiersz } = bazaZeZdjeciami();
+		zapiszPodmianeWBazie(db, { ...bezZmianPozaExif(id, {}), nazwaPrzed: null, kluczPrzed: null, wymiary: { szerokosc: null, wysokosc: null } });
+		expect(wiersz(id)).toEqual({ ...STARY_WIERSZ, nazwa_pliku_przed: null, r2_klucz_przed: null, szerokosc: null, wysokosc: null });
+	});
+
+	test("zmienia tylko wiersz o podanym id", () => {
+		const { db, id, idDrugiego, wiersz } = bazaZeZdjeciami();
+		const drugiePrzed = wiersz(idDrugiego);
+		zapiszPodmianeWBazie(db, { ...bezZmianPozaExif(id, { iso: 400, make: "CANON" }), wymiary: { szerokosc: 1, wysokosc: 2 } });
+		expect(wiersz(idDrugiego)).toEqual(drugiePrzed);
+		expect(listaZBazy(db).find((z) => z.nazwaPliku === DRUGIE.nazwaPliku)).toEqual(DRUGIE);
+		expect(wiersz(id)).toMatchObject({ iso: 400, make: "CANON", szerokosc: 1, wysokosc: 2 });
 	});
 });
 

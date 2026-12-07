@@ -159,6 +159,53 @@ describe("Schema.astro", () => {
 		expect(obraz).not.toHaveProperty("license");
 	});
 
+	// Zapytanie idzie spod innej domeny niż `site`, więc test odróżnia Astro.site od Astro.url (domena z zapytania)
+	// i od domeny wpisanej w komponencie na sztywno (AGENTS.md, pułapka 2: adresy absolutne przez Astro.site).
+	// Wszystkie pola z pełnym adresem naraz: osoba, firma, WebSite, galeria, zdjęcie i okruszki.
+	test("pełne adresy w JSON-LD mają domenę z Astro.site, a domeny z adresu zapytania nie ma nigdzie w HTML", async () => {
+		const html = await wyrenderuj(
+			Schema,
+			{
+				zdjecia: [{ po: { src: "/_astro/zegarek.webp", width: 1920, height: 1280 }, opis: "Złoty zegarek" }],
+				breadcrumbs: [
+					{ name: "Strona główna", url: "/" },
+					{ name: "Galeria", url: "/galeria/" },
+				],
+			},
+			`${INNA_DOMENA}/galeria/`
+		);
+		const dane = daneJsonLd(html);
+		expect(dane.map((d) => d["@type"])).toEqual(["Person", "ProfessionalService", "WebSite", "ImageGallery", "BreadcrumbList"]);
+		const [osoba, firma, strona, galeria, okruszki] = dane as Record<string, any>[];
+
+		// Adresy, które komponent składa z Astro.site: oczekiwane wartości wpisane z ręki.
+		expect(osoba.url).toBe(`${DOMENA}/`);
+		expect(firma.url).toBe(`${DOMENA}/`);
+		expect(strona.url).toBe(`${DOMENA}/`);
+		expect(galeria.url).toBe(`${DOMENA}/galeria/`);
+		expect(galeria.image[0].contentUrl).toBe(`${DOMENA}/_astro/zegarek.webp`);
+		expect(galeria.image[0].acquireLicensePage).toBe(`${DOMENA}/kontakt/`);
+		expect(okruszki.itemListElement.map((pozycja: { item: string }) => pozycja.item)).toEqual([`${DOMENA}/`, `${DOMENA}/galeria/`]);
+		// Zdjęcie profilowe: adres pliku z /_astro/ (nazwa zależy od buildu), ale w domenie strony.
+		expect(osoba.image).toMatch(new RegExp(`^${DOMENA.replace(/\./g, "\\.")}/`));
+		expect(firma.image).toBe(osoba.image);
+
+		// Nic nie umknęło z listy powyżej: każdy pełny adres w danych (poza @context i sameAs — to adresy cudze) jest w domenie strony.
+		const adresy: string[] = [];
+		const zbierz = (wartosc: unknown, klucz = ""): void => {
+			if (klucz === "@context" || klucz === "sameAs") return;
+			if (typeof wartosc === "string" && /^https?:\/\//.test(wartosc)) adresy.push(wartosc);
+			else if (Array.isArray(wartosc)) for (const element of wartosc) zbierz(element, klucz);
+			else if (wartosc && typeof wartosc === "object") for (const [k, v] of Object.entries(wartosc)) zbierz(v, k);
+		};
+		zbierz(dane);
+		expect(adresy.length, "test nie znalazł adresów w JSON-LD — popraw zbierz()").toBeGreaterThanOrEqual(10);
+		expect(adresy.filter((adres) => !adres.startsWith(`${DOMENA}/`))).toEqual([]);
+
+		expect(html).not.toContain(INNA_DOMENA);
+		expect(html).not.toContain("https://balansbieli.pl");
+	});
+
 	test("tekst z \"</script>\" w opisie zdjęcia nie zamyka znacznika, a po JSON.parse zostaje bez zmian", async () => {
 		const grozny = "</script><script>alert(1)</script>";
 		const html = await wyrenderuj(

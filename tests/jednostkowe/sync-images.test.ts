@@ -6,6 +6,7 @@ import {
 	bezPolskichLiter,
 	czyDodacBezPrzed,
 	czyJpg,
+	exifDoBazy,
 	kluczeDoUsuniecia,
 	kluczZnak,
 	liczbaLubNull,
@@ -16,6 +17,7 @@ import {
 	plikiPrzedBezPary,
 	podpowiedzDoBleduR2,
 	podsumowanieSprawdzenia,
+	polaczExifPary,
 	radaPoPrzerwanejPodmianie,
 	rozbijNaNumery,
 	segmentyJpeg,
@@ -24,6 +26,7 @@ import {
 	wybierzPlikPrzed,
 	wybierzZdjecia,
 	wyczyscExifDoR2,
+	wymiaryZMetadanych,
 	zdjeciaTracaceWyroznienie,
 } from "../../scripts/sync-images-funkcje.mjs";
 
@@ -606,6 +609,202 @@ describe("liczbaLubNull() i tekstLubNull()", () => {
 	});
 });
 
+describe("wymiaryZMetadanych()", () => {
+	// Orientacje EXIF 5–8 to zdjęcie obrócone o 90° (przeglądarka pokazuje je z zamienioną szerokością i wysokością),
+	// 1–4 to odbicia i obrót o 180° — wymiary zostają. Oczekiwane wymiary wpisane z ręki, nie liczone funkcją.
+	test.each([
+		[1, 3000, 2000],
+		[2, 3000, 2000],
+		[3, 3000, 2000],
+		[4, 3000, 2000],
+		[5, 2000, 3000],
+		[6, 2000, 3000],
+		[7, 2000, 3000],
+		[8, 2000, 3000],
+	])("orientacja %i: szerokość %i, wysokość %i", (orientation, szerokosc, wysokosc) => {
+		expect(wymiaryZMetadanych({ width: 3000, height: 2000, orientation })).toEqual({ szerokosc, wysokosc });
+	});
+
+	test("granica jest przy 5: 4 nie zamienia, 5 zamienia", () => {
+		expect(wymiaryZMetadanych({ width: 30, height: 20, orientation: 4 })).toEqual({ szerokosc: 30, wysokosc: 20 });
+		expect(wymiaryZMetadanych({ width: 30, height: 20, orientation: 5 })).toEqual({ szerokosc: 20, wysokosc: 30 });
+	});
+
+	test("brak orientacji: bez zamiany", () => {
+		expect(wymiaryZMetadanych({ width: 3000, height: 2000 })).toEqual({ szerokosc: 3000, wysokosc: 2000 });
+		expect(wymiaryZMetadanych({ width: 2000, height: 3000, orientation: undefined })).toEqual({ szerokosc: 2000, wysokosc: 3000 });
+	});
+
+	test("zdjęcie w pionie bez obrotu zostaje w pionie, a to samo z obrotem 6 staje się poziome", () => {
+		expect(wymiaryZMetadanych({ width: 2000, height: 3000 })).toEqual({ szerokosc: 2000, wysokosc: 3000 });
+		expect(wymiaryZMetadanych({ width: 2000, height: 3000, orientation: 6 })).toEqual({ szerokosc: 3000, wysokosc: 2000 });
+	});
+
+	test.each([
+		["brak szerokości", { height: 2000 }],
+		["brak wysokości", { width: 3000 }],
+		["szerokość 0", { width: 0, height: 2000 }],
+		["wysokość 0", { width: 3000, height: 0 }],
+		["puste metadane", {}],
+		["brak szerokości mimo obrotu", { height: 2000, orientation: 6 }],
+	])("%s: błąd odczytu wymiarów", (_, meta) => {
+		expect(() => wymiaryZMetadanych(meta)).toThrow("nie udało się odczytać wymiarów pliku");
+	});
+});
+
+describe("exifDoBazy()", () => {
+	// Ustalony czas, żeby test nie zależał od dzisiejszej daty. Daty w środku roku (15 czerwca, południe UTC):
+	// strefa czasowa komputera nie przesuwa ich na inny rok.
+	const TERAZ = new Date(Date.UTC(2026, 5, 15, 12));
+	const wRoku = (rok: number) => new Date(Date.UTC(rok, 5, 15, 12));
+	const dataZRoku = (rok: number) => ({ CreateDate: wRoku(rok) });
+
+	const PELNY = {
+		ISO: 200,
+		FNumber: 5.6,
+		FocalLength: 50,
+		ExposureTime: 0.004,
+		CreateDate: new Date("2026-10-26T12:00:00.000Z"),
+		Make: "NIKON CORPORATION",
+		Model: "NIKON D7500",
+		LensModel: "50.0 mm f/1.4",
+	};
+
+	test("pola exifr trafiają do swoich kolumn bazy", () => {
+		expect(exifDoBazy(PELNY, TERAZ)).toEqual({
+			iso: 200,
+			przyslona: 5.6,
+			ogniskowa: 50,
+			czas_naswietlania: 0.004,
+			data_wykonania: "2026-10-26T12:00:00.000Z",
+			make: "NIKON CORPORATION",
+			model: "NIKON D7500",
+			lens_model: "50.0 mm f/1.4",
+		});
+	});
+
+	test("brak EXIF-u: wszystkie pola null", () => {
+		expect(exifDoBazy({}, TERAZ)).toEqual({
+			iso: null,
+			przyslona: null,
+			ogniskowa: null,
+			czas_naswietlania: null,
+			data_wykonania: null,
+			make: null,
+			model: null,
+			lens_model: null,
+		});
+	});
+
+	test("pola liczbowe: liczbaLubNull (pierwsza z listy, zero i tekst dają null)", () => {
+		const wynik = exifDoBazy({ ISO: [100, 0], FNumber: 0, FocalLength: "50", ExposureTime: -1 }, TERAZ);
+		expect(wynik).toMatchObject({ iso: 100, przyslona: null, ogniskowa: null, czas_naswietlania: null });
+	});
+
+	test("pola tekstowe: tekstLubNull (przycina, pusty i nie-tekst dają null)", () => {
+		expect(exifDoBazy({ Make: "  NIKON  ", Model: "", LensModel: "   " }, TERAZ)).toMatchObject({
+			make: "NIKON",
+			model: null,
+			lens_model: null,
+		});
+		expect(exifDoBazy({ Make: 5, Model: null, LensModel: undefined }, TERAZ)).toMatchObject({ make: null, model: null, lens_model: null });
+	});
+
+	// Zakres: od 1990 do roku z `teraz` + 1 włącznie (zegar aparatu może iść odrobinę do przodu).
+	test.each([
+		["1989 (przed zakresem)", 1989, null],
+		["1990 (początek zakresu)", 1990, "1990-06-15T12:00:00.000Z"],
+		["2026 (rok z teraz)", 2026, "2026-06-15T12:00:00.000Z"],
+		["2027 (rok z teraz + 1)", 2027, "2027-06-15T12:00:00.000Z"],
+		["2028 (rok z teraz + 2)", 2028, null],
+	])("data z roku %s", (_, rok, oczekiwana) => {
+		expect(exifDoBazy(dataZRoku(rok), TERAZ).data_wykonania).toBe(oczekiwana);
+	});
+
+	test("górna granica idzie za parametrem teraz, a nie za dzisiejszą datą", () => {
+		const za4Lata = new Date(Date.UTC(2030, 5, 15, 12));
+		expect(exifDoBazy(dataZRoku(2031), za4Lata).data_wykonania).toBe("2031-06-15T12:00:00.000Z");
+		expect(exifDoBazy(dataZRoku(2032), za4Lata).data_wykonania).toBeNull();
+		expect(exifDoBazy(dataZRoku(2027), TERAZ).data_wykonania).toBe("2027-06-15T12:00:00.000Z");
+		expect(exifDoBazy(dataZRoku(2031), TERAZ).data_wykonania).toBeNull();
+	});
+
+	test("zegar aparatu nieustawiony („0000:00:00”): exifr zwraca rok 1899, więc data to null", () => {
+		// Dokładnie taką datę daje exifr dla „0000:00:00 00:00:00” (sprawdzone na prawdziwym pliku).
+		expect(exifDoBazy({ CreateDate: new Date("1899-11-29T22:36:00.000Z") }, TERAZ).data_wykonania).toBeNull();
+	});
+
+	test("brak daty albo data niepoprawna: null, a reszta pól zostaje", () => {
+		for (const exif of [{}, { CreateDate: null }, { CreateDate: undefined }, { CreateDate: "nie data" }, { CreateDate: new Date("nie data") }]) {
+			expect(exifDoBazy({ ...exif, ISO: 400 }, TERAZ)).toMatchObject({ data_wykonania: null, iso: 400 });
+		}
+	});
+
+	test("data jako tekst ISO też przechodzi i wraca jako tekst ISO", () => {
+		expect(exifDoBazy({ CreateDate: "2026-10-26T12:00:00.000Z" }, TERAZ).data_wykonania).toBe("2026-10-26T12:00:00.000Z");
+	});
+
+	test("bez drugiego argumentu liczy od dzisiejszej daty", () => {
+		const rok = new Date().getFullYear();
+		expect(exifDoBazy(dataZRoku(rok)).data_wykonania).toBe(wRoku(rok).toISOString());
+		expect(exifDoBazy(dataZRoku(rok + 2)).data_wykonania).toBeNull();
+	});
+});
+
+describe("polaczExifPary()", () => {
+	const PRZED = { iso: 100, przyslona: 2.8, make: "NIKON", model: "D7500", data_wykonania: null };
+	const PO = { iso: 800, przyslona: 8, make: "PHOTOSHOP", model: "Eksport", data_wykonania: "2026-10-26T12:00:00.000Z", lens_model: "50 mm" };
+
+	test("„przed” wygrywa z „po”, a pola, których „przed” nie ma, dochodzą z „po”", () => {
+		expect(polaczExifPary(PRZED, PO)).toEqual({
+			iso: 100,
+			przyslona: 2.8,
+			make: "NIKON",
+			model: "D7500",
+			data_wykonania: "2026-10-26T12:00:00.000Z", // null w „przed” uzupełnione z „po”
+			lens_model: "50 mm",
+		});
+	});
+
+	test("puste pola „przed” (null i brak) uzupełnia „po”", () => {
+		expect(polaczExifPary({ iso: null, make: undefined, model: "D7500" }, { iso: 200, make: "CANON", model: "R6" })).toEqual({
+			iso: 200,
+			make: "CANON",
+			model: "D7500",
+		});
+	});
+
+	test("wartość 0 i pusty tekst w „przed” nie są puste — „po” ich nie nadpisuje (tak działa ??=)", () => {
+		expect(polaczExifPary({ iso: 0, make: "" }, { iso: 200, make: "CANON" })).toEqual({ iso: 0, make: "" });
+	});
+
+	test("pole puste w obu plikach zostaje null", () => {
+		expect(polaczExifPary({ iso: null }, { iso: null })).toEqual({ iso: null });
+	});
+
+	test("tylko „przed” (bez „po”): wynik to pola „przed”", () => {
+		expect(polaczExifPary(PRZED, null)).toEqual(PRZED);
+		expect(polaczExifPary(PRZED, undefined)).toEqual(PRZED);
+	});
+
+	test("tylko „po” (bez „przed”): wynik to pola „po”", () => {
+		expect(polaczExifPary(null, PO)).toEqual(PO);
+		expect(polaczExifPary(undefined, PO)).toEqual(PO);
+	});
+
+	test("żadnego pliku: pusty wynik", () => {
+		expect(polaczExifPary(null, null)).toEqual({});
+	});
+
+	test("nie zmienia podanych obiektów", () => {
+		const przed = { ...PRZED };
+		const po = { ...PO };
+		polaczExifPary(przed, po);
+		expect(przed).toEqual(PRZED);
+		expect(po).toEqual(PO);
+	});
+});
+
 describe("parsujKategorie() i bezBom()", () => {
 	test("lista kategorii z polskimi literami", () => {
 		expect(parsujKategorie('["Zegarki","Złoto"]')).toEqual(["Zegarki", "Złoto"]);
@@ -792,6 +991,48 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 
 	test("na końcu pracy skrypt ostrzega przez ostrzezenieOScaleniu() z informacją, czy galeria.json się zmienił", () => {
 		expect(cialo("main")).toMatch(/\bostrzezenieOScaleniu\s*\([^)]*\bzmienionoJson\b[^)]*\)/);
+	});
+
+	// Wymiary, pola EXIF-u, łączenie pary i zapis po --podmien są w module i mają testy (wyżej i w tests/integracyjne).
+	// Skrypt ma tylko odczytać plik i oddać wynik funkcji modułu — bez własnej wersji tej logiki.
+	test("pobierzWymiary() czyta metadane sharp i oddaje je do wymiaryZMetadanych()", () => {
+		const funkcja = cialo("pobierzWymiary");
+		expect(funkcja).toMatch(/\bsharp\s*\(\s*sciezka\s*\)\s*\.metadata\s*\(\s*\)/);
+		expect(funkcja).toMatch(/\bwymiaryZMetadanych\s*\(\s*meta\s*\)/);
+		expect(funkcja).not.toMatch(/\.orientation\b/);
+	});
+
+	test("pobierzExif() oddaje odczyt exifr do exifDoBazy(), bez własnego zakresu dat i pól bazy", () => {
+		const funkcja = cialo("pobierzExif");
+		expect(funkcja).toMatch(/\bexifr\s*\.parse\s*\(/);
+		expect(funkcja).toMatch(/\bexifDoBazy\s*\(\s*exif\s*\)/);
+		expect(funkcja).not.toMatch(/\bliczbaLubNull\b|\btekstLubNull\b|\bgetFullYear\b/);
+	});
+
+	test("pobierzExifZPary() czyta „przed”, potem „po” i łączy je przez polaczExifPary(exifPrzed, exifPo)", () => {
+		const funkcja = cialo("pobierzExifZPary");
+		expect(funkcja).toMatch(/\bexifPrzed\s*=\s*sciezkaPrzed\s*\?\s*await\s+pobierzExif\s*\(\s*sciezkaPrzed\s*\)\s*:\s*null/);
+		expect(funkcja).toMatch(/\bexifPo\s*=\s*sciezkaPo\s*\?\s*await\s+pobierzExif\s*\(\s*sciezkaPo\s*\)\s*:\s*null/);
+		expect(funkcja.indexOf("exifPrzed =")).toBeLessThan(funkcja.indexOf("exifPo ="));
+		expect(funkcja).toMatch(/\bpolaczExifPary\s*\(\s*exifPrzed\s*,\s*exifPo\s*\)/);
+		expect(funkcja).not.toContain("??=");
+	});
+
+	// Wartości w wywołaniu są te same co przed przeniesieniem; kolejność kluczy w obiekcie nie ma znaczenia, więc każdy
+	// klucz sprawdzamy osobno. Klucze zapisane skrótem (kluczPo, kluczPrzed, wymiary, exif) biorą zmienną o tej samej nazwie.
+	test("--podmien zapisuje zdjęcie przez zapiszPodmianeWBazie() z tymi samymi wartościami, a skrypt nie ma własnego SQL-a z COALESCE", () => {
+		const wywolanie = cialo("podmienPlik").match(/\bzapiszPodmianeWBazie\s*\(\s*db\s*,\s*\{([^}]*)\}\s*\)/)?.[1];
+		expect(wywolanie, "brak wywołania zapiszPodmianeWBazie(db, { … }) w podmienPlik()").toBeDefined();
+		const klucze = wywolanie!.split(",").map((k) => k.trim()).filter(Boolean); // w wywołaniu nie ma innych przecinków niż między kluczami
+		expect(wywolanie).toMatch(/\bnazwaPrzed:\s*maPrzed\s*\?\s*nazwaPrzed\s*:\s*wiersz\.nazwa_pliku_przed\b/);
+		expect(wywolanie).toMatch(/\bid:\s*wiersz\.id\b/);
+		for (const klucz of ["kluczPo", "kluczPrzed", "wymiary", "exif"]) {
+			expect(wywolanie, `klucz ${klucz} ma brać zmienną ${klucz}`).toMatch(new RegExp(`(^|,)\\s*${klucz}\\s*(,|$)`));
+			expect(wywolanie, `${klucz} nie ma brać innej wartości`).not.toMatch(new RegExp(`\\b${klucz}\\s*:`));
+		}
+		expect(klucze, "dokładnie sześć kluczy w wywołaniu").toHaveLength(6);
+		expect(kodBezKomentarzy).not.toContain("COALESCE");
+		expect(tekstModulu).toContain("COALESCE");
 	});
 });
 

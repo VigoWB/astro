@@ -1,6 +1,4 @@
 import type { Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import {
 	test,
 	expect,
@@ -11,6 +9,7 @@ import {
 	sprawdzIdFormspree,
 	wypelnijFormularz,
 } from './pomocnicze';
+import { czyNaglowekCsp, wczytajNaglowki } from './naglowki';
 
 // Test Content-Security-Policy (CSP).
 //
@@ -35,21 +34,26 @@ declare global {
 }
 
 // Nagłówki CSP z public/_headers, np. { 'Content-Security-Policy': "default-src 'self'; …" }.
+// Bierzemy je tylko z reguły /* (cała witryna): CSP pod inną ścieżką dotyczyłoby tylko jej, a test
+// nakładający je na każdą stronę uznałby polityki za działającą wszędzie (tests/naglowki.ts czyta plik regułami).
 function wczytajPolityki(): Record<string, string> {
 	const polityki: Record<string, string> = {};
-	const linie = readFileSync(join(process.cwd(), 'public', '_headers'), 'utf8').split(/\r?\n/);
-	for (const linia of linie) {
-		// Nagłówki w _headers są wcięte pod ścieżką; linijki komentarzy zaczynają się od "#".
-		const dopasowanie = linia.match(/^\s+(Content-Security-Policy(?:-Report-Only)?):\s*(.+)$/i);
-		if (!dopasowanie) continue;
-		const [, naglowek, wartosc] = dopasowanie;
-		if (naglowek in polityki) {
-			throw new Error(`W public/_headers jest więcej niż jedna linijka ${naglowek} — test sprawdza tylko jedną. Rozbuduj tests/csp.spec.ts.`);
+	for (const regula of wczytajNaglowki()) {
+		for (const { nazwa, wartosc } of regula.naglowki) {
+			if (!czyNaglowekCsp(nazwa)) continue;
+			if (regula.sciezka !== '/*') {
+				throw new Error(
+					`W public/_headers nagłówek ${nazwa} stoi pod regułą ${regula.sciezka}, a nie pod /* — dotyczyłby tylko tych ścieżek, a reszta witryny zostałaby bez polityki. Przenieś go pod /*.`
+				);
+			}
+			if (nazwa in polityki) {
+				throw new Error(`W public/_headers jest więcej niż jedna linijka ${nazwa} — test sprawdza tylko jedną. Rozbuduj tests/csp.spec.ts.`);
+			}
+			polityki[nazwa] = wartosc;
 		}
-		polityki[naglowek] = wartosc.trim();
 	}
 	if (Object.keys(polityki).length === 0) {
-		throw new Error('W public/_headers nie ma nagłówka Content-Security-Policy.');
+		throw new Error('W public/_headers nie ma nagłówka Content-Security-Policy pod regułą /*.');
 	}
 	return polityki;
 }
@@ -249,6 +253,32 @@ test('CSP: wysyłka formularza kontaktowego do Formspree – brak naruszeń', as
 	await expect(page.getByTestId('contact-status')).toContainText('Dziękuję! Wiadomość została wysłana');
 
 	await sprawdzBrakNaruszen(page, 'wysyłka formularza');
+});
+
+// Zwykle formularz wysyła fetch (pilnuje go connect-src, test wyżej), a form-action działa tylko przy wysyłce bez
+// JavaScriptu: wtedy przeglądarka robi zwykły POST pod adres z action formularza (https://formspree.io/f/…).
+// Polityka z public/_headers jest nałożona w test.beforeEach, jak w pozostałych testach pliku.
+test.describe('bez JavaScriptu', () => {
+	test.use({ javaScriptEnabled: false });
+
+	test('CSP: wysyłka formularza kontaktowego bez JavaScriptu do Formspree – form-action nie blokuje', async ({ page }) => {
+		// Formspree jest podstawione (nic nie wychodzi do internetu), ale zapytanie musi wyjść: gdyby form-action
+		// nie miał https://formspree.io, przeglądarka zablokowałaby wysyłkę, zanim zapytanie w ogóle powstanie.
+		await page.route('**/formspree.io/**', (route) =>
+			route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Formspree (atrapa)</title>' })
+		);
+		await page.goto('/kontakt/', { waitUntil: 'load' });
+		await sprawdzIdFormspree(page);
+
+		// Pola wypełnia się przez fill po data-testid — to działa bez JavaScriptu; walidacja jest natywna (required).
+		await wypelnijFormularz(page);
+
+		const zapytanie = page.waitForRequest((r) => r.method() === 'POST' && r.url().startsWith('https://formspree.io/f/'), { timeout: 5_000 });
+		await page.getByTestId('contact-submit').click();
+		await zapytanie.catch(() => {
+			throw new Error('form-action w public/_headers blokuje wysyłkę formularza bez JavaScriptu — zapytanie POST do https://formspree.io/f/ nie wyszło');
+		});
+	});
 });
 
 test('CSP: kontrola — wykrywany jest też zasób spoza listy (obrazek z innej domeny)', async ({ page }) => {

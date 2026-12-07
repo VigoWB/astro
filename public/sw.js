@@ -5,6 +5,8 @@
 //   ikony i czcionki;
 // - strony HTML pobiera najpierw z sieci (świeża treść po każdym deployu), ale
 //   gdy sieć milczy dłużej niż LIMIT_SIECI_MS, pokazuje zapisaną kopię;
+// - gdy serwer odpowie błędem (5xx), a strona jest w pamięci, pokazuje zapisaną kopię;
+// - bez sieci adres bez ukośnika na końcu (np. /galeria) korzysta z kopii /galeria/;
 // - czcionki, ikony, obrazki, style i skrypty: najpierw z pamięci, potem z sieci.
 //
 // Zmieniasz listę plików albo logikę poniżej? Podbij numer w CACHE_NAME o jeden (aktualny niżej),
@@ -14,7 +16,7 @@
 // Obsługujemy tylko zapytania do naszej domeny. Zdjęcia galerii Astro robi przy
 // buildzie do /_astro/, więc strona nie pobiera niczego z R2.
 
-const CACHE_NAME = 'foto-v19';
+const CACHE_NAME = 'foto-v20';
 const LIMIT_SIECI_MS = 4000;
 
 const OFFLINE_URL = '/offline.html';
@@ -26,6 +28,10 @@ const WAZNE = [OFFLINE_URL, '/offline.css'];
 // Reszta zapisuje się „na ile się uda": jeden brakujący plik nie blokuje instalacji.
 // Adresy podstron są takie, jak serwuje je Cloudflare Pages (z ukośnikiem na końcu);
 // wpisy typu "/galeria/index.html" to tylko przekierowania, więc ich nie ma.
+// Offline w pełni działają tylko strony odwiedzone wcześniej (decyzja Wiktora 1.12).
+// Przy instalacji zapisujemy sam HTML podstron z tej listy, bez ich plików z /_astro/
+// (zdjęcia, style, skrypty) — te trafiają do pamięci dopiero przy wizycie na stronie.
+// Nieodwiedzona podstrona otworzy się offline bez części zdjęć, stylów albo skryptów.
 const POZOSTALE = [
   '/',
   '/galeria/',
@@ -101,22 +107,49 @@ async function obsluzNawigacje(event) {
   adres.search = '';
   const klucz = adres.href;
 
-  const siec = fetch(request).then((odpowiedz) => {
-    if (odpowiedz.status === 200) {
-      // Tylko poprawna odpowiedź zastępuje kopię — strona błędu (404/500) jej nie nadpisze.
-      const kopia = odpowiedz.clone();
-      event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(klucz, kopia)));
-    }
-    return odpowiedz;
-  });
-  siec.catch(() => {}); // błąd sieci obsługujemy niżej; to tylko ucisza ostrzeżenie w konsoli
+  // Adres bez ukośnika na końcu (np. /galeria): online Cloudflare Pages przekierowuje go na /galeria/,
+  // ale bez sieci nie ma kogo zapytać, więc szukamy też kopii z ukośnikiem. Tylko dla ścieżek, których
+  // ostatni fragment nie ma kropki — pliki (np. /offline.html) tak nie działają. Oddajemy samą kopię,
+  // bez przekierowania z workera.
+  const sciezka = adres.pathname;
+  let kluczZUkosnikiem = null;
+  if (!sciezka.endsWith('/') && !sciezka.slice(sciezka.lastIndexOf('/') + 1).includes('.')) {
+    adres.pathname = `${sciezka}/`;
+    kluczZUkosnikiem = adres.href;
+  }
 
-  const zapisana = () => caches.match(klucz);
+  const siec = fetch(request);
+
+  // Zapis kopii po odpowiedzi sieci. event.waitUntil wołamy tu, od razu — zanim funkcja pierwszy raz
+  // na cokolwiek poczeka: gdy sieć jest wolniejsza niż LIMIT_SIECI_MS, przeglądarka dostaje kopię
+  // z pamięci i kończy obsługę zdarzenia, a spóźnione waitUntil rzuca wtedy InvalidStateError.
+  // Obietnica kończy się po zapisie kopii, a bez błędu, gdy sieć zawiedzie albo status ≠ 200
+  // (błąd sieci obsługujemy niżej). Błąd samego zapisu (np. brak miejsca) nie jest połykany:
+  // zostaje w konsoli, jak dotąd.
+  const zapisKopii = siec.then(
+    (odpowiedz) => {
+      // Tylko poprawna odpowiedź zastępuje kopię — strona błędu (404/500) jej nie nadpisze.
+      if (odpowiedz.status !== 200) return;
+      // clone() od razu w pierwszym .then, a nie po await caches.open(...): inaczej przeglądarka
+      // może już czytać treść odpowiedzi i clone() rzuci „body already used”.
+      const kopia = odpowiedz.clone();
+      return caches.open(CACHE_NAME).then((cache) => cache.put(klucz, kopia));
+    },
+    () => {} // błąd sieci obsługujemy niżej
+  );
+  event.waitUntil(zapisKopii);
+
+  const zapisana = async () => (await caches.match(klucz)) || (kluczZUkosnikiem && (await caches.match(kluczZUkosnikiem)));
 
   try {
     const zwloka = new Promise((resolve) => setTimeout(resolve, LIMIT_SIECI_MS, null));
     const wynik = await Promise.race([siec, zwloka]);
-    if (wynik) return wynik;
+    if (wynik) {
+      // Błąd serwera (5xx) nie zastępuje strony z pamięci; bez kopii oddajemy odpowiedź serwera.
+      // Inne statusy (np. 404) idą z sieci — usunięta strona ma pokazać 404, nie starą kopię.
+      if (wynik.status >= 500) return (await zapisana()) || wynik;
+      return wynik;
+    }
     // Sieć zwleka: jest kopia — pokazujemy ją od razu; nie ma — czekamy dalej na sieć.
     return (await zapisana()) || (await siec);
   } catch {

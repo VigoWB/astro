@@ -63,8 +63,10 @@ import {
   odczytajOpcje,
   rozbijNaNumery,
   zdjeciaTracaceWyroznienie,
-  liczbaLubNull,
-  tekstLubNull,
+  wymiaryZMetadanych,
+  exifDoBazy,
+  polaczExifPary,
+  zapiszPodmianeWBazie,
   dekoderPikseli,
   plikiDoWgrania,
   TABELA_ZDJEC,
@@ -189,19 +191,7 @@ async function odtworzZJson(db) {
 // EXIF po eksporcie z Lightroom/Photoshopa bywa pusty albo nieaktualny po kadrowaniu.
 async function pobierzWymiary(sciezka) {
   const meta = await sharp(sciezka).metadata();
-  let { width, height } = meta;
-
-  if (!width || !height) {
-    throw new Error('nie udało się odczytać wymiarów pliku');
-  }
-
-  // Orientacja EXIF 5–8 oznacza zdjęcie obrócone o 90° — po wyświetleniu
-  // w przeglądarce szerokość i wysokość zamieniają się miejscami.
-  if (meta.orientation && meta.orientation >= 5) {
-    [width, height] = [height, width];
-  }
-
-  return { szerokosc: width, wysokosc: height };
+  return wymiaryZMetadanych(meta);
 }
 
 // --- Dane z aparatu (ISO, przysłona itd.) ---
@@ -216,36 +206,15 @@ async function pobierzExif(sciezka) {
     console.warn('⚠️  Nie udało się odczytać EXIF dla:', sciezka);
   }
 
-  // Aparat bez ustawionego zegara zapisuje datę "0000:00:00 00:00:00", z której exifr
-  // robi rok 1899 — taką (i każdą inną spoza rozsądnego zakresu) datę pomijamy.
-  const data = exif.CreateDate ? new Date(exif.CreateDate) : null;
-  const rok = data?.getFullYear();
-  const dataWykonania = rok >= 1990 && rok <= new Date().getFullYear() + 1 ? data.toISOString() : null;
-
-  return {
-    iso: liczbaLubNull(exif.ISO),
-    przyslona: liczbaLubNull(exif.FNumber),
-    ogniskowa: liczbaLubNull(exif.FocalLength),
-    czas_naswietlania: liczbaLubNull(exif.ExposureTime),
-    data_wykonania: dataWykonania,
-    make: tekstLubNull(exif.Make),
-    model: tekstLubNull(exif.Model),
-    lens_model: tekstLubNull(exif.LensModel),
-  };
+  return exifDoBazy(exif);
 }
 
-// EXIF bierzemy przede wszystkim z "przed" (bliżej pliku z aparatu — "po" po eksporcie
-// z Photoshopa bywa bez EXIF-u), a pola, których tam brak, uzupełniamy z "po".
-// Dzięki temu "przed" bez EXIF-u nie kasuje danych, które ma "po" — i odwrotnie.
+// EXIF bierzemy przede wszystkim z "przed" (bliżej pliku z aparatu), a pola, których tam brak,
+// uzupełniamy z "po" — samo łączenie to polaczExifPary(). Najpierw czytamy "przed", potem "po".
 async function pobierzExifZPary(sciezkaPrzed, sciezkaPo) {
-  const wynik = {};
-  for (const sciezka of [sciezkaPrzed, sciezkaPo]) {
-    if (!sciezka) continue;
-    for (const [pole, wartosc] of Object.entries(await pobierzExif(sciezka))) {
-      wynik[pole] ??= wartosc;
-    }
-  }
-  return wynik;
+  const exifPrzed = sciezkaPrzed ? await pobierzExif(sciezkaPrzed) : null;
+  const exifPo = sciezkaPo ? await pobierzExif(sciezkaPo) : null;
+  return polaczExifPary(exifPrzed, exifPo);
 }
 
 // Przy każdym uruchomieniu sprawdzamy wymiary zdjęć, które mamy lokalnie w images/.
@@ -957,30 +926,15 @@ async function podmienPlik(db, nazwaPliku) {
   await wgrajDoR2(pliki);
 
   // Dane z aparatu: puste pole w nowym pliku (np. "po" z Photoshopa bez EXIF-u)
-  // nie kasuje tego, co już jest zapisane (COALESCE = "nowa wartość albo stara").
-  db.prepare(`
-    UPDATE zdjecia SET
-      nazwa_pliku_przed = ?, r2_klucz = ?, r2_klucz_przed = ?, szerokosc = ?, wysokosc = ?,
-      iso = COALESCE(?, iso), przyslona = COALESCE(?, przyslona), ogniskowa = COALESCE(?, ogniskowa),
-      czas_naswietlania = COALESCE(?, czas_naswietlania), data_wykonania = COALESCE(?, data_wykonania),
-      make = COALESCE(?, make), model = COALESCE(?, model), lens_model = COALESCE(?, lens_model)
-    WHERE id = ?
-  `).run(
-    maPrzed ? nazwaPrzed : wiersz.nazwa_pliku_przed,
+  // nie kasuje tego, co już jest zapisane (zapiszPodmianeWBazie).
+  zapiszPodmianeWBazie(db, {
+    nazwaPrzed: maPrzed ? nazwaPrzed : wiersz.nazwa_pliku_przed,
     kluczPo,
     kluczPrzed,
-    wymiary.szerokosc,
-    wymiary.wysokosc,
-    exif.iso,
-    exif.przyslona,
-    exif.ogniskowa,
-    exif.czas_naswietlania,
-    exif.data_wykonania,
-    exif.make,
-    exif.model,
-    exif.lens_model,
-    wiersz.id
-  );
+    wymiary,
+    exif,
+    id: wiersz.id,
+  });
 
   await eksportujJson(db);
   console.log(`   ✅ Zaktualizowano "${nazwaPliku}".\n`);

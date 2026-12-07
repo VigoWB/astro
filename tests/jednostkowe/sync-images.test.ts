@@ -812,6 +812,41 @@ describe("scripts/sprawdz-czyszczenie.mjs tylko czyta", () => {
 		expect(kod).not.toMatch(/\brequire\s*\(/);
 	});
 
+	// Biała lista zamiast czarnej: czarna lista nazw (test niżej) nie zna np. cpSync, truncate, symlink czy chmod.
+	// Z node:fs wolno wziąć tylko trzy funkcje czytające; każda inna nazwa, import domyślny i „* as” to błąd.
+	test("z node:fs importuje tylko existsSync, readFileSync i readdirSync", () => {
+		const WOLNO = ["existsSync", "readFileSync", "readdirSync"];
+
+		expect(kod, "node:fs/promises zapisuje pliki — skrypt tylko czyta, więc nie wolno z niego importować").not.toMatch(
+			/['"](node:)?fs\/promises['"]/
+		);
+
+		// Cały import z node:fs: od słowa import do cudzysłowu źródła (bez przekraczania granicy innego importu).
+		const importy = [...kod.matchAll(/\bimport\b([^'"]*?)['"]node:fs['"]/g)].map((m) => m[1].trim());
+		expect(importy.length, "Skrypt ma importować z node:fs (existsSync, readFileSync, readdirSync)").toBeGreaterThan(0);
+		// Każda wzmianka o node:fs ma być w jednym z tych importów — re-export („export { x } from 'node:fs'”) omijałby listę.
+		expect(
+			kod.match(/['"]node:fs['"]/g)?.length ?? 0,
+			"node:fs może występować tylko w imporcie { nazwa, … } from — re-export (export … from) i inne zapisy są zabronione"
+		).toBe(importy.length);
+
+		const nazwy: string[] = [];
+		for (const klauzula of importy) {
+			const nazwane = klauzula.match(/^\{([^}]*)\}\s*from$/);
+			expect(
+				nazwane,
+				`Import z node:fs musi być w postaci { nazwa, … } — import domyślny i „* as” są zabronione. Znaleziono: import ${klauzula} 'node:fs'`
+			).not.toBeNull();
+			for (const wpis of nazwane![1].split(",")) {
+				const nazwa = wpis.trim().split(/\s+as\s+/)[0].trim();
+				if (nazwa) nazwy.push(nazwa);
+			}
+		}
+
+		const niedozwolone = nazwy.filter((nazwa) => !WOLNO.includes(nazwa));
+		expect(niedozwolone, `Z node:fs wolno tylko: ${WOLNO.join(", ")}. Niedozwolone: ${niedozwolone.join(", ")}`).toEqual([]);
+	});
+
 	test("nie wysyła, nie zapisuje plików i nie czyta zmiennych środowiskowych", () => {
 		const zakazane = [
 			/wyslij/i,

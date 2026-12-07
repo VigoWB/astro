@@ -199,13 +199,18 @@ export interface Zdjecie {
 
 let obietnicaZdjec: Promise<Zdjecie[]> | null = null;
 
-// Wynik liczony jest tylko raz na build (obie strony, które go potrzebują,
+// Udany wynik liczony jest tylko raz na build (obie strony, które go potrzebują,
 // dostają tę samą, już policzoną listę zamiast liczyć ją dwa razy).
+// Nieudanej próby nie zapamiętujemy: po błędzie następne wywołanie liczy od nowa
+// (build i tak się wtedy przerywa, ale serwer podglądu po chwilowej awarii R2 nie wymaga restartu).
 export function wczytajZdjecia(): Promise<Zdjecie[]> {
-	if (!obietnicaZdjec) {
-		obietnicaZdjec = zbudujListeZdjec();
-	}
-	return obietnicaZdjec;
+	if (obietnicaZdjec) return obietnicaZdjec;
+	const obietnica = zbudujListeZdjec();
+	obietnicaZdjec = obietnica;
+	obietnica.catch(() => {
+		if (obietnicaZdjec === obietnica) obietnicaZdjec = null;
+	});
+	return obietnica;
 }
 
 async function zbudujListeZdjec(): Promise<Zdjecie[]> {

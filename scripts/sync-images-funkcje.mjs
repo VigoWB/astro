@@ -365,13 +365,16 @@ export function liczbaLubNull(wartosc) {
   return typeof pierwsza === 'number' && Number.isFinite(pierwsza) && pierwsza > 0 ? pierwsza : null;
 }
 
+// Tekst za znakiem NUL odpada: exifr oddaje pole EXIF razem z nim (np. Make "NIKON\u0000…"), a z bazy
+// trafiłby do publicznego galeria.json.
 /**
- * Przycięty niepusty tekst albo null.
+ * Tekst do pierwszego znaku NUL, przycięty; pusty tekst i wartość, która nie jest tekstem, dają null.
  * @param {unknown} wartosc
  * @returns {string | null}
  */
 export function tekstLubNull(wartosc) {
-  return typeof wartosc === 'string' && wartosc.trim() ? wartosc.trim() : null;
+  if (typeof wartosc !== 'string') return null;
+  return wartosc.split('\u0000')[0].trim() || null;
 }
 
 // --- Wymiary i dane z aparatu do bazy ---
@@ -470,31 +473,93 @@ export function polaczExifPary(exifPrzed, exifPo) {
 // Pola EXIF, które zostają. Make, Model, daty i obiektyw — decyzja Wiktora z 1.10; ekspozycja —
 // to samo, co strona i tak pokazuje w podpisie EXIF; Orientation — według niego sharp w Astro
 // obraca miniatury, a inferRemoteSize zamienia szerokość z wysokością pliku "przed".
-const POLA_IFD0 = new Set([
-  0x010f, // Make
-  0x0110, // Model
-  0x0112, // Orientation
+// Przy każdym polu nazwa (do uwag i komunikatów) i rodzaj zapisu z normy EXIF — poprawPoleExif niżej.
+const POLA_IFD0 = new Map([
+  [0x010f, { nazwa: 'Make', rodzaj: 'tekst' }],
+  [0x0110, { nazwa: 'Model', rodzaj: 'tekst' }],
+  [0x0112, { nazwa: 'Orientation', rodzaj: 'obrot' }],
 ]);
-const POLA_EXIF = new Set([
-  0x829a, // ExposureTime
-  0x829d, // FNumber
-  0x8827, // ISO (PhotographicSensitivity)
-  0x9003, // DateTimeOriginal
-  0x9004, // DateTimeDigitized (w exifr: CreateDate — z niego sync-images bierze datę do galeria.json)
-  0x920a, // FocalLength
-  0xa432, // LensSpecification (w exifr: LensInfo)
-  0xa433, // LensMake
-  0xa434, // LensModel
+const POLA_EXIF = new Map([
+  [0x829a, { nazwa: 'ExposureTime', rodzaj: 'ulamki', liczba: 1 }],
+  [0x829d, { nazwa: 'FNumber', rodzaj: 'ulamki', liczba: 1 }],
+  [0x8827, { nazwa: 'ISO', rodzaj: 'iso' }], // PhotographicSensitivity
+  [0x9003, { nazwa: 'DateTimeOriginal', rodzaj: 'data' }],
+  // DateTimeDigitized w exifr to CreateDate — z niego sync-images bierze datę do galeria.json.
+  [0x9004, { nazwa: 'DateTimeDigitized', rodzaj: 'data' }],
+  [0x920a, { nazwa: 'FocalLength', rodzaj: 'ulamki', liczba: 1 }],
+  [0xa432, { nazwa: 'LensSpecification', rodzaj: 'ulamki', liczba: 4 }], // w exifr: LensInfo
+  [0xa433, { nazwa: 'LensMake', rodzaj: 'tekst' }],
+  [0xa434, { nazwa: 'LensModel', rodzaj: 'tekst' }],
 ]);
 const WSKAZNIK_EXIF = 0x8769; // pole w IFD0 z położeniem katalogu Exif
 
-// Rozmiar jednej wartości w bajtach dla typów pól TIFF 1–13 (BYTE, ASCII, SHORT, LONG, RATIONAL…).
-const ROZMIAR_TYPU = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4 };
+// Rozmiar jednej wartości w bajtach dla typów pól TIFF 1–13 (BYTE, ASCII, SHORT, LONG, RATIONAL…)
+// i typu 129 (UTF-8 z EXIF-u 3.0). Typ spoza tej listy to uszkodzony EXIF — plik nie idzie.
+const ROZMIAR_TYPU = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 129: 1 };
+
+const NAJDLUZSZY_TEKST = 128; // znaków w polu tekstowym EXIF-u
+const FORMAT_DATY = /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/; // RRRR:MM:DD GG:MM:SS — data w EXIF-ie wg normy
+
+// Pole z białej listy w zapisie z normy EXIF. Zwraca wpis do zapiszExif albo null — wtedy pole wypada,
+// a powód trafia do uwag. Strona bierze EXIF z galeria.json, liczonego z oryginału, więc pole pominięte
+// w kopii do R2 nic na niej nie zmienia.
+// - Tekst (Make, Model, LensMake, LensModel) i daty: typ ASCII (2) albo UTF-8 z EXIF-u 3.0 (129), liczba
+//   wartości dowolna. Zostaje tekst do pierwszego NUL, bez spacji na końcu, 1–128 znaków 0x20–0x7E (daty
+//   tylko w formacie RRRR:MM:DD GG:MM:SS), zapisany od nowa jako ASCII: tekst + NUL. Typu 129 nie zostawiamy,
+//   bo exifr go nie czyta — przy Make gubi cały IFD0.
+// - ExposureTime, FNumber, FocalLength (RATIONAL, 1) i LensSpecification (RATIONAL, 4): bajt w bajt.
+// - ISO: SHORT, co najmniej 1 wartość — zostaje pierwsza.
+// - Orientation: tylko SHORT, 1 wartość, 1–8, bajt w bajt. Inny zapis rzuca błąd (plik nie idzie): sharp,
+//   exifr i Astro czytają go różnie, a pominięcie zmieniłoby obrót zdjęcia.
+function poprawPoleExif({ pole, typ, ile, wartosc }, { nazwa, rodzaj, liczba }, le, uwagi) {
+  const u16 = (b) => (le ? b.readUInt16LE(0) : b.readUInt16BE(0));
+  const u32 = (b) => (le ? b.readUInt32LE(0) : b.readUInt32BE(0));
+  const pomin = (powod) => {
+    uwagi.push(`${nazwa}: pominięty (${powod})`);
+    return null;
+  };
+  const zlyZapis = (wgNormy) => pomin(`typ ${typ}, liczba ${ile} — wg normy ${wgNormy}`);
+
+  if (rodzaj === 'obrot') {
+    if (typ === 3 && ile === 1 && u16(wartosc) >= 1 && u16(wartosc) <= 8) return { pole, typ, ile, wartosc };
+    // Do komunikatu: pierwsza wartość według typu (SHORT, LONG, BYTE), inaczej "?".
+    const pierwsza = ile === 0 ? '?' : typ === 3 ? u16(wartosc) : typ === 4 ? u32(wartosc) : typ === 1 ? wartosc[0] : '?';
+    throw new Error(
+      `nietypowy zapis obrotu w EXIF-ie (Orientation: typ ${typ}, liczba ${ile}, wartość ${pierwsza}) — programy obróciłyby to zdjęcie różnie`
+    );
+  }
+  if (rodzaj === 'ulamki') {
+    return typ === 5 && ile === liczba ? { pole, typ, ile, wartosc } : zlyZapis(`RATIONAL, ${liczba}`);
+  }
+  if (rodzaj === 'iso') {
+    if (typ !== 3 || ile < 1) return zlyZapis('SHORT, co najmniej 1');
+    if (ile > 1) uwagi.push(`ISO: zostawiona pierwsza z ${ile} wartości`);
+    return { pole, typ, ile: 1, wartosc: wartosc.subarray(0, 2) };
+  }
+
+  // Tekst i daty.
+  if (typ !== 2 && typ !== 129) return zlyZapis('ASCII, dowolna');
+  const nul = wartosc.indexOf(0);
+  let dlugosc = nul === -1 ? wartosc.length : nul;
+  while (dlugosc > 0 && wartosc[dlugosc - 1] === 0x20) dlugosc--;
+  const tekst = wartosc.subarray(0, dlugosc);
+  if (tekst.length === 0) return pomin('pusty');
+  if (tekst.some((bajt) => bajt < 0x20 || bajt > 0x7e)) return pomin('znaki spoza ASCII');
+  if (tekst.length > NAJDLUZSZY_TEKST) return pomin(`dłuższy niż ${NAJDLUZSZY_TEKST} znaków`);
+  if (rodzaj === 'data' && !FORMAT_DATY.test(tekst.toString('latin1'))) return pomin('zły format daty');
+  // Same zera za NUL to zwykłe dopełnienie pola — uwaga tylko wtedy, gdy za NUL coś było.
+  if (nul !== -1 && wartosc.subarray(nul).some((bajt) => bajt !== 0)) uwagi.push(`${nazwa}: obcięty za znakiem NUL`);
+  if (typ === 129) uwagi.push(`${nazwa}: zapisany jako ASCII (był UTF-8)`);
+  return { pole, typ: 2, ile: tekst.length + 1, wartosc: Buffer.concat([tekst, Buffer.alloc(1)]) };
+}
 
 // Pola z białej listy z EXIF-u (TIFF z segmentu APP1 "Exif\0\0"). Czyta tylko IFD0 i katalog
 // Exif — do GPS, Interop i 1st IFD (miniatura) w ogóle nie zagląda, więc ich uszkodzenie nie
-// przeszkadza. Wartości zostają bajt w bajt, w kolejności bajtów oryginału (II albo MM).
-function polaExifZBialejListy(tiff) {
+// przeszkadza. Najpierw błędy budowy (katalog albo wartość poza danymi, nieznany typ) — wtedy plik
+// nie idzie; potem poprawPoleExif: pole zostaje tylko w zapisie z normy, w kolejności bajtów
+// oryginału (II albo MM), a pole w innym zapisie wypada i trafia do uwag. Decyduje pierwszy wpis
+// pola, także pominięty — drugiego wpisu z tym samym numerem nie bierzemy.
+function polaExifZBialejListy(tiff, uwagi) {
   if (tiff.length < 8) throw new Error('uszkodzony EXIF: za krótki');
   const kolejnosc = tiff.toString('latin1', 0, 2);
   if (kolejnosc !== 'II' && kolejnosc !== 'MM') throw new Error('uszkodzony EXIF: brak kolejności bajtów II/MM');
@@ -509,7 +574,8 @@ function polaExifZBialejListy(tiff) {
     if (offset < 8 || offset + 2 > tiff.length) throw new Error('uszkodzony EXIF: katalog poza danymi');
     const liczba = u16(offset);
     if (offset + 2 + liczba * 12 > tiff.length) throw new Error('uszkodzony EXIF: katalog poza danymi');
-    const wpisy = new Map();
+    const wpisy = [];
+    const widziane = new Set(); // pola już przeczytane, także pominięte
     let wskaznikExif = null;
     for (let k = 0; k < liczba; k++) {
       const p = offset + 2 + k * 12;
@@ -518,7 +584,8 @@ function polaExifZBialejListy(tiff) {
         wskaznikExif ??= u32(p + 8);
         continue;
       }
-      if (!dozwolone.has(pole) || wpisy.has(pole)) continue;
+      if (!dozwolone.has(pole) || widziane.has(pole)) continue;
+      widziane.add(pole);
       const typ = u16(p + 2);
       const ile = u32(p + 4);
       const rozmiar = ROZMIAR_TYPU[typ];
@@ -532,9 +599,10 @@ function polaExifZBialejListy(tiff) {
         if (o < 8 || o + dlugosc > tiff.length) throw new Error(`uszkodzony EXIF: wartość pola 0x${pole.toString(16)} poza danymi`);
         wartosc = tiff.subarray(o, o + dlugosc);
       }
-      wpisy.set(pole, { pole, typ, ile, wartosc });
+      const wpis = poprawPoleExif({ pole, typ, ile, wartosc }, dozwolone.get(pole), le, uwagi);
+      if (wpis) wpisy.push(wpis);
     }
-    return { wpisy: [...wpisy.values()], wskaznikExif };
+    return { wpisy, wskaznikExif };
   };
 
   const ifd0 = katalog(u32(4), POLA_IFD0, true);
@@ -601,8 +669,8 @@ function zapiszExif(le, ifd0, exif) {
 const hex = (znacznik) => `FF${znacznik.toString(16).toUpperCase().padStart(2, '0')}`;
 // SOF0–SOF15 bez DHT (FFC4), JPG (FFC8) i DAC (FFCC).
 const czySof = (z) => z >= 0xc0 && z <= 0xcf && z !== 0xc4 && z !== 0xc8 && z !== 0xcc;
-// Inne części kodowania obrazu, które zostają bajt w bajt: DHT, DAC, DQT, DNL, DRI.
-const czyTabela = (z) => z === 0xc4 || z === 0xcc || z === 0xdb || z === 0xdc || z === 0xdd;
+// Inne części kodowania obrazu, które zostają bajt w bajt: DHT, DAC, DQT, DRI (DNL odrzuca wyczyscJpeg).
+const czyTabela = (z) => z === 0xc4 || z === 0xcc || z === 0xdb || z === 0xdd;
 const czyAppn = (z) => z >= 0xe0 && z <= 0xef;
 const zaczynaSie = (dane, tekst) => dane.length >= tekst.length && dane.toString('latin1', 0, tekst.length) === tekst;
 
@@ -663,10 +731,55 @@ function segment(znacznik, dane) {
   return Buffer.concat([Buffer.from([0xff, znacznik, dlugosc >> 8, dlugosc & 0xff]), dane]);
 }
 
+// Nagłówek części profilu ICC w APP2: "ICC_PROFILE\0" (12 B), numer części i liczba części (po 1 B).
+const NAGLOWEK_CZESCI_ICC = 14;
+// Nagłówek profilu ICC (128 B) i liczba tagów (4 B); za nimi tabela tagów, po 12 B na tag.
+const POCZATEK_TABELI_ICC = 132;
+
+// Profil kolorów idzie do R2 bajt w bajt, więc musi być kompletny i bez doklejonych danych: części
+// po kolei, rozmiar z nagłówka równy długości złożonego profilu, znacznik "acsp", tabela tagów i każdy
+// tag w granicach profilu (tagi mogą dzielić dane, np. rTRC, gTRC i bTRC). Bez profilu zdjęcie np.
+// w Display P3 zmieniłoby kolory, więc zły profil zatrzymuje wgranie. Zer w przerwach między tagami nie
+// sprawdzamy (decyzja Wiktora 7.12: nie było prawdziwego profilu z Lightrooma do próby), a listy
+// dozwolonych profili nie ma — zablokowałaby zmieniony profil po aktualizacji Lightrooma.
+function sprawdzProfilIcc(czesci) {
+  const blad = (szczegol) => new Error(`profil kolorów ICC jest niekompletny albo ma doklejone dane (${szczegol})`);
+  if (czesci.some((c) => c.length <= NAGLOWEK_CZESCI_ICC)) throw blad('pusta część profilu');
+  const liczbaCzesci = czesci[0][13];
+  if (liczbaCzesci < 1 || czesci.some((c) => c[13] !== liczbaCzesci)) {
+    throw blad('części podają różną albo zerową liczbę części');
+  }
+  czesci.forEach((c, k) => {
+    if (c[12] !== k + 1 || k + 1 > liczbaCzesci) throw blad('części w złej kolejności albo powtórzone');
+  });
+  if (czesci.length < liczbaCzesci) throw blad(`brak części ${czesci.length + 1} z ${liczbaCzesci}`);
+
+  const profil = Buffer.concat(czesci.map((c) => c.subarray(NAGLOWEK_CZESCI_ICC)));
+  const dlugosc = profil.length;
+  if (dlugosc < POCZATEK_TABELI_ICC) throw blad(`profil krótszy niż ${POCZATEK_TABELI_ICC} B (${dlugosc} B)`);
+  const rozmiar = profil.readUInt32BE(0);
+  if (rozmiar !== dlugosc) throw blad(`rozmiar w nagłówku ${rozmiar} B, a profil ma ${dlugosc} B`);
+  if (profil.toString('latin1', 36, 40) !== 'acsp') throw blad('brak znacznika acsp');
+  const liczbaTagow = profil.readUInt32BE(128);
+  const koniecTabeli = POCZATEK_TABELI_ICC + 12 * liczbaTagow;
+  if (koniecTabeli > dlugosc) throw blad('tabela tagów wychodzi poza profil');
+  for (let t = 0; t < liczbaTagow; t++) {
+    const p = POCZATEK_TABELI_ICC + 12 * t;
+    const poczatek = profil.readUInt32BE(p + 4);
+    const rozmiarTagu = profil.readUInt32BE(p + 8);
+    if (poczatek < koniecTabeli || poczatek + rozmiarTagu > dlugosc) {
+      const nazwa = profil.toString('latin1', p, p + 4).replace(/[^\x20-\x7e]/g, '?');
+      throw blad(`tag ${nazwa} wychodzi poza profil`);
+    }
+  }
+}
+
 // Czysty JPEG z białej listy segmentów: SOI, APP0 JFIF bez miniatury, jeden przepisany APP1 Exif,
-// APP2 ICC_PROFILE (wszystkie części), APP14 Adobe, części kodowania obrazu i EOI — za nim nic.
-function wyczyscJpeg(b) {
+// APP2 ICC_PROFILE (wszystkie części, sprawdzone przez sprawdzProfilIcc), APP14 Adobe, części
+// kodowania obrazu i EOI — za nim nic. Pola EXIF poprawione albo pominięte trafiają do uwag.
+function wyczyscJpeg(b, uwagi) {
   const wynik = [Buffer.from([0xff, 0xd8])];
+  const czesciIcc = [];
   let bylSof = false;
   let bylSkan = false;
   let bylExif = false;
@@ -684,6 +797,10 @@ function wyczyscJpeg(b) {
       wynik.push(segment(znacznik, dane), skan);
     } else if (czyTabela(znacznik)) {
       wynik.push(segment(znacznik, dane));
+    } else if (znacznik === 0xdc) {
+      // DNL: wysokość obrazu zapisana dopiero za danymi skanu. Przy wysokości 0 w SOF sharp takiego pliku
+      // nie odczyta, a obok zwykłej wysokości dekoder DNL pomija — mógłby więc służyć tylko do chowania danych.
+      throw new Error('znacznik DNL (wysokość obrazu zapisana za danymi obrazu) — nieobsługiwany rodzaj JPEG-a');
     } else if (czyAppn(znacznik) || znacznik === 0xfe) {
       // Po pierwszym skanie dekoder APPn już nie czyta — wypadają razem z komentarzami (COM).
       if (bylSkan) continue;
@@ -700,11 +817,13 @@ function wyczyscJpeg(b) {
         // miniatur i wymiary "przed" mogłyby się rozjechać. Taki plik nie idzie.
         if (bylExif) throw new Error('plik ma dwa bloki EXIF');
         bylExif = true;
-        const { le, ifd0, exif } = polaExifZBialejListy(dane.subarray(6));
+        const { le, ifd0, exif } = polaExifZBialejListy(dane.subarray(6), uwagi);
         const tiff = zapiszExif(le, ifd0, exif);
         if (tiff) wynik.push(segment(znacznik, Buffer.concat([dane.subarray(0, 6), tiff])));
       } else if (znacznik === 0xe2 && zaczynaSie(dane, 'ICC_PROFILE\x00')) {
         // Profil kolorów, bajt w bajt — bez niego miniatura np. z pliku Display P3 wychodzi w innych kolorach.
+        // Części sprawdza sprawdzProfilIcc po przejściu całego pliku.
+        czesciIcc.push(dane);
         wynik.push(segment(znacznik, dane));
       } else if (znacznik === 0xee && zaczynaSie(dane, 'Adobe')) {
         // 12 bajtów: wersja i sposób zapisu kolorów (wpływa na odczyt części JPEG-ów). Długość segmentu: 14.
@@ -716,6 +835,7 @@ function wyczyscJpeg(b) {
       throw new Error(`nieznany segment ${hex(znacznik)}`);
     }
   }
+  if (czesciIcc.length > 0) sprawdzProfilIcc(czesciIcc);
   return Buffer.concat(wynik);
 }
 
@@ -727,17 +847,20 @@ const bladCzyszczenia = (powod) =>
 
 // Pliku, którego nie da się wyczyścić, NIE wysyłamy (bucket jest publiczny).
 /**
- * Czysty JPEG do R2: tylko segmenty i pola EXIF z białej listy, dane obrazu bajt w bajt (bez ponownej
- * kompresji). Rzuca błąd dla pliku innego niż JPG (po nazwie i po treści) i dla pliku, którego nie da
- * się wyczyścić.
+ * Czysty JPEG do R2: tylko segmenty i pola EXIF z białej listy, pola EXIF w zapisie z normy (pole w innym
+ * zapisie wypada), dane obrazu bajt w bajt (bez ponownej kompresji). Rzuca błąd dla pliku innego niż JPG
+ * (po nazwie i po treści) i dla pliku, którego nie da się wyczyścić — także przy nietypowym zapisie obrotu,
+ * niepełnym albo rozjechanym profilu ICC i znaczniku DNL.
  * @param {Buffer} bufor zawartość pliku
  * @param {string} kluczR2 klucz w R2 albo nazwa pliku (po rozszerzeniu poznajemy format)
+ * @param {string[]} [uwagi] lista, do której funkcja dopisuje pola EXIF poprawione albo pominięte przy
+ *   czyszczeniu (np. "Make: obcięty za znakiem NUL") — dla sprawdzCzyszczenie; bez niej uwagi przepadają
  * @returns {Buffer}
  */
-export function wyczyscExifDoR2(bufor, kluczR2) {
+export function wyczyscExifDoR2(bufor, kluczR2, uwagi = []) {
   if (!czyJpg(kluczR2)) throw bladCzyszczenia('to nie JPG — do R2 wysyłamy tylko JPG');
   try {
-    return wyczyscJpeg(bufor);
+    return wyczyscJpeg(bufor, uwagi);
   } catch (err) {
     throw bladCzyszczenia(err.message);
   }
@@ -852,9 +975,34 @@ export async function plikiDoWgrania(oryginal, kluczR2, { nalozZnak, dekoduj }) 
 
 // --- Sprawdzanie własnych plików przed podmianą (scripts/sprawdz-czyszczenie.mjs) ---
 
+// Opis profilu kolorów, który pójdzie do R2. Profile z kalibracji monitora potrafią mieć w opisie nazwisko
+// albo numer seryjny — linia „Profil kolorów” pokazuje, co trafi do publicznego bucketu. Czy profil jest,
+// rozstrzygają segmenty czystego pliku; opis, prawa i urządzenie czyta exifr. Błąd exifr to nie problem
+// zdjęcia (profil przeszedł już sprawdzProfilIcc) — wtedy tylko informacja, że opisu nie odczytał.
+async function opisProfiluKolorow(czysty, segmentyPo, exifr) {
+  if (!segmentyPo.includes('APP2 ICC_PROFILE')) return 'brak';
+  let icc;
+  try {
+    icc = (await exifr.parse(czysty, { tiff: false, icc: true, multiSegment: true, mergeOutput: false }))?.icc ?? {};
+  } catch (err) {
+    return `jest, ale exifr nie odczytał opisu (${err.message})`;
+  }
+  // Tekst albo lista — przy opisie w kilku językach exifr daje listę obiektów { lang, country, text }.
+  const tekst = (wartosc) =>
+    (Array.isArray(wartosc) ? wartosc : [wartosc])
+      .map((w) => (typeof w === 'string' ? w : typeof w?.text === 'string' ? w.text : '').trim())
+      .filter(Boolean)
+      .join(', ');
+  const opis = tekst(icc.ProfileDescription) || 'bez opisu';
+  const prawa = tekst(icc.ProfileCopyright) || 'brak';
+  const urzadzenie = [tekst(icc.DeviceMfgDesc), tekst(icc.DeviceModelDesc)].filter(Boolean).join(' ');
+  return urzadzenie ? `${opis} (prawa: ${prawa}; urządzenie: ${urzadzenie})` : `${opis} (prawa: ${prawa})`;
+}
+
 /**
- * Wynik sprawdzenia jednego pliku: co czyszczenie zostawi, czy exifr znajdzie GPS i czy piksele,
- * wymiary i obrót zostaną te same. Niczego nie wysyła i niczego nie zapisuje.
+ * Wynik sprawdzenia jednego pliku: co czyszczenie zostawi, czy exifr znajdzie GPS, które pola EXIF
+ * czyszczenie poprawiło albo pominęło, jaki profil kolorów pójdzie do R2 i czy piksele, wymiary i obrót
+ * zostaną te same. Niczego nie wysyła i niczego nie zapisuje.
  * @param {Buffer} oryginal zawartość pliku
  * @param {string} nazwaPliku nazwa pliku (po rozszerzeniu poznajemy format)
  * @param {{ dekoduj: Dekoder, exifr: Pick<typeof import('exifr').default, 'gps' | 'parse'> }} zaleznosci
@@ -862,19 +1010,24 @@ export async function plikiDoWgrania(oryginal, kluczR2, { nalozZnak, dekoduj }) 
  */
 export async function sprawdzCzyszczenie(oryginal, nazwaPliku, { dekoduj, exifr }) {
   try {
-    const czysty = wyczyscExifDoR2(oryginal, nazwaPliku);
+    const uwagi = [];
+    const czysty = wyczyscExifDoR2(oryginal, nazwaPliku, uwagi);
+    const segmentyPo = segmentyJpeg(czysty);
     const gpsPrzed = await exifr.gps(oryginal);
     const gpsPo = await exifr.gps(czysty);
     const zostaje = await exifr.parse(czysty, { ifd1: true, interop: true, xmp: true, iptc: true, mergeOutput: false });
+    const profil = await opisProfiluKolorow(czysty, segmentyPo, exifr);
     const bezZmian = await pikseleIObrotBezZmian(oryginal, czysty, dekoduj);
     const gps = (dane) => (dane ? JSON.stringify(dane) : 'brak');
     return {
       problem: !bezZmian || Boolean(gpsPo),
       linie: [
         `Segmenty przed: ${segmentyJpeg(oryginal).join(', ')}`,
-        `Segmenty po:    ${segmentyJpeg(czysty).join(', ')}`,
+        `Segmenty po:    ${segmentyPo.join(', ')}`,
         `GPS przed: ${gps(gpsPrzed)} | po: ${gps(gpsPo)}`,
         `Zostaje: ${JSON.stringify(zostaje ?? {})}`,
+        `Poprawione pola EXIF: ${uwagi.join('; ') || 'brak'}`,
+        `Profil kolorów: ${profil}`,
         `Piksele i obrót bez zmian: ${bezZmian ? 'tak' : 'NIE'}`,
       ],
     };

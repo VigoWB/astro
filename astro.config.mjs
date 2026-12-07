@@ -18,10 +18,17 @@ import sitemap from '@astrojs/sitemap';
 const env = loadEnv(process.env.NODE_ENV ?? 'production', process.cwd(), '');
 // Literówka w adresie (np. brak "https://") nie może wywalać całego configu
 // tajemniczym "Invalid URL" — czytelny komunikat daje sprawdzZmienneSrodowiskowe().
+// Przyjmujemy tylko http: i https: z niepustym hostem: `new URL()` parsuje też np. "localhost:4324"
+// (protokół "localhost:", pusty host), a remotePatterns dostałoby wtedy pusty host.
+// http: zostaje, bo build testowy używa atrapy R2 pod http://127.0.0.1:4324.
+// Wyeksportowana tylko dla testu (tests/jednostkowe/konfiguracja.test.ts).
 /** @param {string | undefined} tekst */
-function odczytajAdres(tekst) {
+export function odczytajAdres(tekst) {
+  if (!tekst) return null;
   try {
-    return tekst ? new URL(tekst) : null;
+    const adres = new URL(tekst);
+    const protokolOk = adres.protocol === 'http:' || adres.protocol === 'https:';
+    return protokolOk && adres.hostname ? adres : null;
   } catch {
     return null;
   }
@@ -141,7 +148,7 @@ async function obrazyGaleriiDlaSitemapy() {
     .find((dane) => dane?.['@type'] === 'ImageGallery');
 
   if (!galeria?.image?.length) {
-    console.warn('⚠️  sitemap: nie znaleziono danych ImageGallery w dist/galeria/index.html — sitemapa powstanie bez zdjęć galerii.');
+    console.warn(`⚠️  sitemap: nie znaleziono danych ImageGallery w ${sciezkaHtml} — sitemapa powstanie bez zdjęć galerii.`);
     return [];
   }
 

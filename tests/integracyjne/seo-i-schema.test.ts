@@ -5,10 +5,16 @@ import { describe, expect, test } from "vitest";
 import Schema from "../../src/components/Schema.astro";
 import SEO from "../../src/components/SEO.astro";
 
-// Komponenty z <head> renderowane w izolacji (Container API Astro), z adresem strony jak na produkcji.
+// Komponenty z <head> renderowane w izolacji (Container API Astro).
+// Domena w kontenerze (`site`) jest celowo inna niż produkcyjna: gdyby ktoś wpisał w komponencie na sztywno
+// https://balansbieli.pl zamiast Astro.site, adresy w testach przestałyby się zgadzać. Domena produkcyjna
+// jest wpisana tylko w astro.config.mjs (sprawdza ją tests/sitemapa.spec.ts).
+const DOMENA = "https://domena-testu.example";
+// Domena, spod której przychodzi zapytanie w teście „adres z Astro.site, a nie z Astro.url”.
+const INNA_DOMENA = "https://inna-domena.example";
 
 async function wyrenderuj(komponent: Parameters<AstroContainer["renderToString"]>[0], props: Record<string, unknown>, adres: string) {
-	const kontener = await AstroContainer.create({ astroConfig: { site: "https://balansbieli.pl" } });
+	const kontener = await AstroContainer.create({ astroConfig: { site: DOMENA } });
 	return kontener.renderToString(komponent, { props, request: new Request(adres) });
 }
 
@@ -42,41 +48,53 @@ function adresKanoniczny(html: string): string {
 
 describe("SEO.astro", () => {
 	test("noindex tylko na stronie-szkicu (bezIndeksowania)", async () => {
-		const szkic = await wyrenderuj(SEO, { title: "T", description: "O", bezIndeksowania: true }, "https://balansbieli.pl/oferta/");
-		const zwykla = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		const szkic = await wyrenderuj(SEO, { title: "T", description: "O", bezIndeksowania: true }, `${DOMENA}/oferta/`);
+		const zwykla = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
 		expect(szkic).toMatch(/<meta name="robots" content="noindex"/);
 		expect(zwykla).not.toContain("noindex");
 	});
 
 	test("adres kanoniczny i obrazek Open Graph to pełne adresy w domenie strony", async () => {
-		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
-		expect(html).toContain('<link rel="canonical" href="https://balansbieli.pl/galeria/"');
-		expect(html).toContain('content="https://balansbieli.pl/og-default.jpg"');
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
+		expect(html).toContain(`<link rel="canonical" href="${DOMENA}/galeria/"`);
+		expect(html).toContain(`content="${DOMENA}/og-default.jpg"`);
+	});
+
+	// Zapytanie idzie spod innej domeny niż `site`, więc test odróżnia Astro.site od Astro.url (domena z zapytania)
+	// i od domeny wpisanej w komponencie na sztywno (AGENTS.md, pułapka 2: adresy absolutne przez Astro.site).
+	test("adres kanoniczny i obrazek Open Graph mają domenę z Astro.site, nie z adresu zapytania", async () => {
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, `${INNA_DOMENA}/galeria/`);
+		expect(adresKanoniczny(html)).toBe(`${DOMENA}/galeria/`);
+		expect(trescMeta(html, "property", "og:url")).toBe(`${DOMENA}/galeria/`);
+		expect(trescMeta(html, "property", "og:image")).toBe(`${DOMENA}/og-default.jpg`);
+		expect(trescMeta(html, "name", "twitter:image")).toBe(`${DOMENA}/og-default.jpg`);
+		expect(html).not.toContain(INNA_DOMENA);
+		expect(html).not.toContain("balansbieli.pl");
 	});
 
 	test("język Open Graph to pl_PL, a karta Twittera pokazuje duży obrazek", async () => {
-		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
 		expect(trescMeta(html, "property", "og:locale")).toBe("pl_PL");
 		expect(trescMeta(html, "name", "twitter:card")).toBe("summary_large_image");
 	});
 
 	test("meta description to dokładnie opis przekazany do komponentu", async () => {
 		const opis = "Retusz zdjęć produktowych: czyste tło, wierne kolory i szczegóły.";
-		const html = await wyrenderuj(SEO, { title: "T", description: opis }, "https://balansbieli.pl/galeria/");
+		const html = await wyrenderuj(SEO, { title: "T", description: opis }, `${DOMENA}/galeria/`);
 		expect(trescMeta(html, "name", "description")).toBe(opis);
 	});
 
 	test("og:url jest równy adresowi kanonicznemu — na zwykłej stronie i z przekazanym canonicalURL", async () => {
-		const zwykla = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		const zwykla = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
 		expect(trescMeta(zwykla, "property", "og:url")).toBe(adresKanoniczny(zwykla));
 
 		const zWlasnym = await wyrenderuj(
 			SEO,
 			{ title: "T", description: "O", canonicalURL: "/inna-strona/" },
-			"https://balansbieli.pl/galeria/"
+			`${DOMENA}/galeria/`
 		);
 		// Własny adres wygrywa z adresem bieżącej strony (inaczej test nie sprawdzałby propa)…
-		expect(adresKanoniczny(zWlasnym)).toBe("https://balansbieli.pl/inna-strona/");
+		expect(adresKanoniczny(zWlasnym)).toBe(`${DOMENA}/inna-strona/`);
 		// …a og:url idzie za nim.
 		expect(trescMeta(zWlasnym, "property", "og:url")).toBe(adresKanoniczny(zWlasnym));
 	});
@@ -89,7 +107,7 @@ describe("SEO.astro", () => {
 			"Nie znalazłem tokenu --color-paper w src/styles/global.css (oczekuję zapisu `--color-paper: #rrggbb;`) — popraw wyrażenie w tym teście"
 		).not.toBeNull();
 
-		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
 		expect(
 			trescMeta(html, "name", "theme-color").toLowerCase(),
 			"theme-color w SEO.astro nie zgadza się z tokenem --color-paper z global.css — kolor tła wpisany na sztywno w SEO.astro musi iść za tokenem (przepis „Zmiana kolorów” w .claude/rules/przepisy.md)"
@@ -97,11 +115,11 @@ describe("SEO.astro", () => {
 	});
 
 	test("og:image:width i og:image:height to prawdziwe wymiary pliku z og:image, a opis obrazka jest niepusty i taki sam w Open Graph i Twitterze", async () => {
-		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, "https://balansbieli.pl/galeria/");
+		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
 
 		// Plik leży w public/ pod ścieżką z adresu og:image (adres ma być w domenie strony).
 		const adres = new URL(trescMeta(html, "property", "og:image"));
-		expect(adres.origin).toBe("https://balansbieli.pl");
+		expect(adres.origin).toBe(DOMENA);
 		const plik = new URL(`../../public${adres.pathname}`, import.meta.url);
 		const { width, height } = await sharp(readFileSync(plik)).metadata();
 
@@ -126,16 +144,16 @@ describe("Schema.astro", () => {
 		const html = await wyrenderuj(
 			Schema,
 			{ zdjecia: [{ po: { src: "/_astro/zegarek.webp", width: 1920, height: 1280 }, opis: "Złoty zegarek" }] },
-			"https://balansbieli.pl/galeria/"
+			`${DOMENA}/galeria/`
 		);
 		const galeria = daneJsonLd(html).find((dane) => dane["@type"] === "ImageGallery") as { image: Record<string, unknown>[] };
 		expect(galeria).toBeDefined();
 		const [obraz] = galeria.image;
 		expect(obraz).toMatchObject({
 			"@type": "ImageObject",
-			contentUrl: "https://balansbieli.pl/_astro/zegarek.webp",
+			contentUrl: `${DOMENA}/_astro/zegarek.webp`,
 			name: "Złoty zegarek",
-			acquireLicensePage: "https://balansbieli.pl/kontakt/",
+			acquireLicensePage: `${DOMENA}/kontakt/`,
 		});
 		expect(obraz).toHaveProperty("creditText");
 		expect(obraz).not.toHaveProperty("license");
@@ -146,7 +164,7 @@ describe("Schema.astro", () => {
 		const html = await wyrenderuj(
 			Schema,
 			{ zdjecia: [{ po: { src: "/_astro/zegarek.webp", width: 1920, height: 1280 }, opis: grozny }] },
-			"https://balansbieli.pl/galeria/"
+			`${DOMENA}/galeria/`
 		);
 		const otwarcia = html.match(/<script type="application\/ld\+json">/g) ?? [];
 		const zamkniecia = html.match(/<\/script/gi) ?? [];
@@ -159,7 +177,7 @@ describe("Schema.astro", () => {
 	});
 
 	test("bez zdjęć nie ma ImageGallery, a Person, firma i WebSite są zawsze", async () => {
-		const html = await wyrenderuj(Schema, {}, "https://balansbieli.pl/");
+		const html = await wyrenderuj(Schema, {}, `${DOMENA}/`);
 		const typy = daneJsonLd(html).map((dane) => dane["@type"]);
 		expect(typy).toEqual(["Person", "ProfessionalService", "WebSite"]);
 	});
@@ -173,7 +191,7 @@ describe("Schema.astro", () => {
 					{ po: { src: "/_astro/bez-wymiarow.webp" }, opis: "Bez wymiarów" },
 				],
 			},
-			"https://balansbieli.pl/galeria/"
+			`${DOMENA}/galeria/`
 		);
 		const galeria = daneJsonLd(html).find((dane) => dane["@type"] === "ImageGallery") as { image: Record<string, unknown>[] };
 		const [zWymiarami, bezWymiarow] = galeria.image;
@@ -191,22 +209,22 @@ describe("Schema.astro", () => {
 					{ name: "Galeria", url: "/galeria/" },
 				],
 			},
-			"https://balansbieli.pl/galeria/"
+			`${DOMENA}/galeria/`
 		);
 		const lista = daneJsonLd(html).find((dane) => dane["@type"] === "BreadcrumbList") as { itemListElement: Record<string, unknown>[] };
 		expect(lista, "Brak BreadcrumbList w danych strukturalnych").toBeDefined();
 		expect(lista.itemListElement).toHaveLength(2);
 		// toMatchObject na tablicy sprawdza też kolejność pozycji.
 		expect(lista.itemListElement).toMatchObject([
-			{ "@type": "ListItem", position: 1, name: "Strona główna", item: "https://balansbieli.pl/" },
-			{ "@type": "ListItem", position: 2, name: "Galeria", item: "https://balansbieli.pl/galeria/" },
+			{ "@type": "ListItem", position: 1, name: "Strona główna", item: `${DOMENA}/` },
+			{ "@type": "ListItem", position: 2, name: "Galeria", item: `${DOMENA}/galeria/` },
 		]);
 	});
 
 	test("BreadcrumbList od 2 pozycji: jedna pozycja i pusta tablica nie dają listy, a Person, firma i WebSite zostają", async () => {
 		// Google wymaga co najmniej dwóch pozycji (jedna zdarza się na stronie głównej i w ArticleLayout bez tytułu).
 		for (const breadcrumbs of [[{ name: "Strona główna", url: "/" }], []]) {
-			const html = await wyrenderuj(Schema, { breadcrumbs }, "https://balansbieli.pl/");
+			const html = await wyrenderuj(Schema, { breadcrumbs }, `${DOMENA}/`);
 			const typy = daneJsonLd(html).map((dane) => dane["@type"]);
 			expect(typy, `Lista breadcrumbs o długości ${breadcrumbs.length} nie może dać BreadcrumbList`).not.toContain("BreadcrumbList");
 			expect(typy).toEqual(expect.arrayContaining(["Person", "ProfessionalService", "WebSite"]));

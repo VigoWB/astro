@@ -45,6 +45,23 @@ test.describe('Sitemapa', () => {
 		}
 	});
 
+	// Adres mapy strony, który reklamujemy wyszukiwarkom w robots.txt (public/robots.txt), ma działać: odpowiadać 200
+	// i wskazywać plik z adresami stron (sitemap-0.xml). Pliki powstają przy buildzie (@astrojs/sitemap), więc literówka
+	// w robots.txt albo zmiana nazwy pliku przez integrację przeszłaby bez żadnego błędu.
+	test('robots.txt wskazuje działającą mapę strony (sitemap-index.xml → sitemap-0.xml)', async ({ request }) => {
+		const adresIndeksu = `${DOMENA}/sitemap-index.xml`;
+
+		const robots = await request.get('/robots.txt');
+		expect(robots.status(), 'Brak /robots.txt w buildzie testowym').toBe(200);
+		const adresy = [...(await robots.text()).matchAll(/^Sitemap:[ \t]*(\S+)[ \t]*$/gim)].map(([, adres]) => adres);
+		expect(adresy, 'robots.txt ma mieć linijkę „Sitemap:” z adresem indeksu mapy strony').toContain(adresIndeksu);
+
+		// Domena w robots.txt to produkcyjna, a podgląd stoi na localhost — pytamy o ścieżkę z tego adresu.
+		const indeks = await request.get(new URL(adresIndeksu).pathname);
+		expect(indeks.status(), `Adres z robots.txt (${adresIndeksu}) nie odpowiada 200 w buildzie testowym`).toBe(200);
+		expect(await indeks.text(), 'Indeks mapy strony nie wskazuje pliku sitemap-0.xml').toContain(`<loc>${DOMENA}/sitemap-0.xml</loc>`);
+	});
+
 	test('nie ma w niej stron z STRONY_POZA_SITEMAPA', async ({ request }) => {
 		const adresy = await adresyStronZSitemapy(request);
 		for (const strona of pozaSitemapa) {

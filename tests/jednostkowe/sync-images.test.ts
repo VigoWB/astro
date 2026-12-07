@@ -380,10 +380,15 @@ describe("przejazd po znacznikach JPEG-a (segmentyJpeg, wyczyscExifDoR2)", () =>
 		expect(wyczyscExifDoR2(plik, KLUCZ).equals(jpeg(SOI, SOF0, SOS, DANE, EOI))).toBe(true);
 	});
 
+	// Najmniejszy poprawny profil ICC (132 B): rozmiar 132 w bajtach 0–3, „acsp” w bajtach 36–39, 0 tagów w bajtach 128–131.
+	const PROFIL_132 = Array<number>(132).fill(0);
+	PROFIL_132[3] = 132;
+	PROFIL_132.splice(36, 4, ...tekst("acsp"));
+
 	test("biała lista APPn: JFIF bez miniatury, wszystkie części ICC, Adobe 12 bajtów; reszta wypada", () => {
 		const jfif = seg(0xe0, ...tekst("JFIF\x00"), 1, 2, 1, 0, 72, 0, 72, 2, 1, 10, 20, 30, 40, 50, 60);
-		const icc1 = seg(0xe2, ...tekst("ICC_PROFILE\x00"), 1, 2, 0xaa);
-		const icc2 = seg(0xe2, ...tekst("ICC_PROFILE\x00"), 2, 2, 0xbb);
+		const icc1 = seg(0xe2, ...tekst("ICC_PROFILE\x00"), 1, 2, ...PROFIL_132.slice(0, 66));
+		const icc2 = seg(0xe2, ...tekst("ICC_PROFILE\x00"), 2, 2, ...PROFIL_132.slice(66));
 		const adobe = seg(0xee, ...tekst("Adobe"), 0, 100, 0, 0, 0, 0, 1, 0xcc, 0xdd); // 2 bajty za dużo
 		const inne = [
 			seg(0xe0, ...tekst("JFXX\x00\x10")),
@@ -397,6 +402,22 @@ describe("przejazd po znacznikach JPEG-a (segmentyJpeg, wyczyscExifDoR2)", () =>
 		const jfifBezMiniatury = seg(0xe0, ...tekst("JFIF\x00"), 1, 2, 1, 0, 72, 0, 72, 0, 0); // długość 16
 		const adobe12 = seg(0xee, ...tekst("Adobe"), 0, 100, 0, 0, 0, 0, 1); // długość 14
 		expect(wyczyscExifDoR2(plik, KLUCZ).equals(jpeg(SOI, jfifBezMiniatury, icc1, icc2, adobe12, DQT, SOF0, SOS, DANE, EOI))).toBe(true);
+	});
+
+	test("części ICC po 1 bajcie (profil za krótki): błąd, pliku nie wysyłamy", () => {
+		const icc1 = seg(0xe2, ...tekst("ICC_PROFILE\x00"), 1, 2, 0xaa);
+		const icc2 = seg(0xe2, ...tekst("ICC_PROFILE\x00"), 2, 2, 0xbb);
+		expect(() => wyczyscExifDoR2(jpeg(SOI, icc1, icc2, DQT, SOF0, SOS, DANE, EOI), KLUCZ)).toThrow(
+			"nie udało się wyczyścić pliku (profil kolorów ICC jest niekompletny albo ma doklejone dane (profil krótszy niż 132 B (2 B)))"
+		);
+	});
+
+	test("DNL za danymi obrazu: błąd, pliku nie wysyłamy", () => {
+		const plik = jpeg(SOI, SOF0, SOS, DANE, seg(0xdc, 0, 8), EOI);
+		expect(segmentyJpeg(plik)).toEqual(["SOI", "SOF0", "SOS", "DNL", "EOI"]); // strażnik
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(
+			"nie udało się wyczyścić pliku (znacznik DNL (wysokość obrazu zapisana za danymi obrazu) — nieobsługiwany rodzaj JPEG-a)"
+		);
 	});
 
 	test("EXIF bez pól z białej listy: segment APP1 Exif wypada", () => {
@@ -607,6 +628,13 @@ describe("liczbaLubNull() i tekstLubNull()", () => {
 		expect(tekstLubNull("  NIKON D7500 ")).toBe("NIKON D7500");
 		for (const wartosc of ["", "   ", 5, null]) expect(tekstLubNull(wartosc)).toBeNull();
 	});
+
+	// exifr oddaje pole EXIF razem z tekstem za znakiem NUL — ten tekst nie może trafić do galeria.json.
+	test("tekst do pierwszego znaku NUL", () => {
+		expect(tekstLubNull("NIKON\u0000SEKRET")).toBe("NIKON");
+		expect(tekstLubNull("\u0000SEKRET")).toBeNull();
+		expect(tekstLubNull("  NIKON \u0000x")).toBe("NIKON");
+	});
 });
 
 describe("wymiaryZMetadanych()", () => {
@@ -708,6 +736,10 @@ describe("exifDoBazy()", () => {
 			lens_model: null,
 		});
 		expect(exifDoBazy({ Make: 5, Model: null, LensModel: undefined }, TERAZ)).toMatchObject({ make: null, model: null, lens_model: null });
+	});
+
+	test("pola tekstowe: tekst za znakiem NUL nie trafia do bazy", () => {
+		expect(exifDoBazy({ Make: "NIKON\u0000SEKRET" }).make).toBe("NIKON");
 	});
 
 	// Zakres: od 1990 do roku z `teraz` + 1 włącznie (zegar aparatu może iść odrobinę do przodu).

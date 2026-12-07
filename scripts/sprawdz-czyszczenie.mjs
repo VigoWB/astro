@@ -4,7 +4,8 @@
  *
  * Pokazuje, co czyszczenie z sync-images zostawi w zdjęciach z images/, ZANIM trafią do R2
  * (np. przed `npm run sync-images -- --podmien`). Przy każdym pliku: segmenty przed i po
- * czyszczeniu, GPS przed i po, pola EXIF, które zostaną, i czy piksele i obrót są bez zmian.
+ * czyszczeniu, GPS przed i po, pola EXIF, które zostaną, pola EXIF poprawione albo pominięte
+ * przy czyszczeniu, profil kolorów (opis i prawa) i czy piksele i obrót są bez zmian.
  *
  * Tylko czyta: nie łączy się z R2, nie używa .env i niczego nie zapisuje. Uruchamia go tylko
  * Wiktor (czyta zdjęcia z images/), z folderu projektu:

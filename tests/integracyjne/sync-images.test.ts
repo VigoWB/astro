@@ -63,7 +63,8 @@ const POLA_EXIFR = {
 	exif: ["CreateDate", "DateTimeOriginal", "ExposureTime", "FNumber", "FocalLength", "ISO", "LensInfo", "LensMake", "LensModel"],
 };
 
-const SEGMENTY_Z_LISTY = /^(SOI|APP0 JFIF|APP1 Exif|APP2 ICC_PROFILE|APP14 Adobe|DQT|DHT|DRI|DAC|DNL|SOF\d+|SOS|EOI)$/;
+// Bez DNL: plik z tym znacznikiem czyszczenie odrzuca (testy R2-DNL niżej).
+const SEGMENTY_Z_LISTY = /^(SOI|APP0 JFIF|APP1 Exif|APP2 ICC_PROFILE|APP14 Adobe|DQT|DHT|DRI|DAC|SOF\d+|SOS|EOI)$/;
 
 const binarnie = (b: Buffer) => b.toString("binary");
 const zBinarnego = (s: string) => Buffer.from(s, "binary");
@@ -281,6 +282,10 @@ const KATALOG_EXIF = 122;
 const WPIS_LENS_MODEL = 124;
 const WPIS_DATA_ORYGINALU = 136;
 const KATALOG_GPS = 190;
+const TEKST_CANON = 87; // „Canon” (6 B)
+const TEKST_OBIEKTYWU = 153; // „RF50mm F1.8 STM” (16 B)
+const TEKST_DATY = 169; // „2026:10:26 12:00:00” (20 B)
+const KONIEC_TIFF = 208;
 
 type PoprawkaExif = (tiff: Buffer) => Buffer | void;
 
@@ -299,6 +304,22 @@ function ustawWpis(t: Buffer, p: number, pole: number, typ: number, ile: number,
 	t.writeUInt32LE(ile, p + 4);
 	t.writeUInt32LE(wartosc, p + 8);
 }
+
+// Wpis `p` zapisany od nowa z wartością dopisaną za końcem danych exifII() (pod KONIEC_TIFF) — na wartości, które nie mieszczą się
+// w miejscu starych napisów. Tylko wartości dłuższe niż 4 B: krótsza leży w samym wpisie, a offset zostałby odczytany jako wartość.
+const zDopisanaWartoscia =
+	(p: number, pole: number, typ: number, ile: number, wartosc: Buffer): PoprawkaExif =>
+	(tiff) => {
+		if (wartosc.length <= 4) throw new Error("wartość do 4 B leży w samym wpisie — zapisz ją przez ustawWpis()");
+		const t = Buffer.concat([tiff, wartosc]);
+		ustawWpis(t, p, pole, typ, ile, KONIEC_TIFF);
+		return t;
+	};
+
+// Make „NIKON”, a za znakiem NUL schowany tekst (E2: przed zmianą czyszczenia trafiał do R2 razem z polem).
+const MAKE_Z_TEKSTEM_ZA_NUL = Buffer.from("NIKON\x00SEKRET-PO-NUL\x00", "latin1");
+const zMakeZTekstemZaNul = () =>
+	zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS.make, 0x010f, 2, MAKE_Z_TEKSTEM_ZA_NUL.length, MAKE_Z_TEKSTEM_ZA_NUL));
 
 // Mały JPEG złożony ręcznie: szary 16×8, 2 bloki, DRI = 1, więc w danych skanu jest znacznik RST0.
 // Tabele Huffmana standardowe (luminancja, z normy JPEG).
@@ -325,8 +346,8 @@ function jpegZRst(): Buffer {
 	return Buffer.concat([Buffer.from([0xff, 0xd8]), dqt, sof, dc, ac, dri, sos, skan, Buffer.from([0xff, 0xd9])]);
 }
 
-// Katalogi IFD0 i Exif z segmentu APP1 Exif (w czystym pliku jest jeden): numery pól, offsety wartości
-// dłuższych niż 4 bajty, położenie katalogu Exif i wskaźnik następnego katalogu po IFD0.
+// Katalogi IFD0 i Exif z segmentu APP1 Exif (w czystym pliku jest jeden): numery pól, typ i liczba wartości każdego pola,
+// offsety wartości dłuższych niż 4 bajty, położenie katalogu Exif i wskaźnik następnego katalogu po IFD0.
 function katalogiExif(jpeg: Buffer) {
 	const s = jpeg.indexOf("Exif\x00\x00");
 	const tiff = jpeg.subarray(s + 6, s - 2 + jpeg.readUInt16BE(s - 2));
@@ -337,7 +358,8 @@ function katalogiExif(jpeg: Buffer) {
 	const czytaj = (offset: number) =>
 		Array.from({ length: u16(offset) }, (_, k) => {
 			const p = offset + 2 + k * 12;
-			return { pole: u16(p), dlugosc: rozmiarTypu[u16(p + 2)] * u32(p + 4), wartosc: u32(p + 8) };
+			const [typ, ile] = [u16(p + 2), u32(p + 4)];
+			return { pole: u16(p), typ, ile, dlugosc: rozmiarTypu[typ] * ile, wartosc: u32(p + 8) };
 		});
 	const ifd0Offset = u32(4);
 	const ifd0 = czytaj(ifd0Offset);
@@ -349,8 +371,29 @@ function katalogiExif(jpeg: Buffer) {
 		exifOffset,
 		nastepnyPoIfd0: u32(ifd0Offset + 2 + ifd0.length * 12),
 		pola: { ifd0: ifd0.map((w) => w.pole), exif: exif.map((w) => w.pole) },
+		wpisy: [...ifd0, ...exif].map(({ pole, typ, ile }) => ({ pole, typ, ile })),
 		offsetyDlugichWartosci: [...ifd0, ...exif].filter((w) => w.dlugosc > 4).map((w) => w.wartosc),
 	};
+}
+
+// Typ i liczba wartości pola w katalogach IFD0 i Exif (pierwszy wpis z tym numerem) albo undefined, gdy pola nie ma.
+const wpisExif = (jpeg: Buffer, pole: number) => katalogiExif(jpeg).wpisy.find((w) => w.pole === pole);
+
+// Segmenty APP2 ICC_PROFILE przed pierwszym SOS, w całości (ze znacznikiem i długością).
+function segmentyIcc(b: Buffer): Buffer[] {
+	const wynik: Buffer[] = [];
+	for (let i = 2; b[i + 1] !== 0xda; i += 2 + b.readUInt16BE(i + 2)) {
+		const s = b.subarray(i, i + 2 + b.readUInt16BE(i + 2));
+		if (s[1] === 0xe2 && s.toString("latin1", 4, 16) === "ICC_PROFILE\x00") wynik.push(s);
+	}
+	return wynik;
+}
+
+// Pozycja pierwszego segmentu o podanym znaczniku (po długościach segmentów, jak pierwszySos).
+function pozycjaSegmentu(b: Buffer, znacznik: number): number {
+	let i = 2;
+	while (b[i + 1] !== znacznik) i += 2 + b.readUInt16BE(i + 2);
+	return i;
 }
 
 // Trzy główne pliki testowe, każdy z kompletem danych do usunięcia.
@@ -361,6 +404,8 @@ const WARIANTY: [string, Buffer][] = [
 ];
 const [[, Z_APARATU], [, Z_ICC], [, PROGRESYWNY]] = WARIANTY;
 const PNG = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#ffffff" } }).png().toBuffer();
+// Profil Display P3, który sharp wkłada do pliku przy withIccProfile("p3") (E4: 480 B, 10 tagów) — na części tnie go test.
+const PROFIL_P3 = (await sharp(await obraz(8, 8).withIccProfile("p3").jpeg().toBuffer()).metadata()).icc as Buffer;
 
 // --- Czyszczenie pliku do R2 ---
 
@@ -567,7 +612,7 @@ describe("wyczyscExifDoR2()", () => {
 // --- Uszkodzony EXIF (L4) ---
 // Plik z uszkodzonym EXIF-em nie idzie do R2, a błąd mówi, co jest nie tak. Każdy przypadek psuje dokładnie jedno miejsce w EXIF-ie
 // z exifII() — osobna kontrola w czyszczeniu. Powód jest w komunikacie, więc zły błąd (np. RangeError z Buffera po wyjściu poza dane)
-// też zaczerwieni test. Typ pola 99 jest nieznany; typu 129 (UTF-8 z EXIF-u 3.0) celowo tu nie ma — to zmiana z punktu 16 Roadmapy.
+// też zaczerwieni test. Typ pola 99 jest nieznany; typ 129 (UTF-8 z EXIF-u 3.0) czyszczenie zna — mają go testy R3 niżej.
 
 describe("wyczyscExifDoR2(): uszkodzony EXIF", () => {
 	const PRZYPADKI: [string, PoprawkaExif, string][] = [
@@ -678,6 +723,347 @@ describe("wyczyscExifDoR2(): podwójny tag", () => {
 		expect(dane.exif.LensModel).toBe(oczekiwany);
 		expect(czysty.includes(odrzucony)).toBe(false);
 		expect(katalogiExif(czysty).pola.exif).toEqual(polaExif); // pola tylko z jednego katalogu, bez domieszki z drugiego
+	});
+});
+
+// --- Pola EXIF tylko w zapisie z normy (R2-EXIF) ---
+// Pole z białej listy w innym zapisie niż w normie EXIF wypada z czystego pliku — strona bierze EXIF z galeria.json, liczonego
+// z oryginału — a uwaga o tym trafia do listy z trzeciego parametru wyczyscExifDoR2(). Wyjątek: nietypowy zapis obrotu odrzuca
+// plik, bo sharp, exifr i Astro czytają go różnie (E2). Pliki z exifII() z poprawką; oczekiwane uwagi i liczby wartości z danych testu.
+
+describe("wyczyscExifDoR2(): pola EXIF w zapisie z normy", () => {
+	const opcje = { translateValues: false, mergeOutput: false };
+	const KOMUNIKAT_OBROTU = (typ: number, ile: number, wartosc: number) =>
+		`nietypowy zapis obrotu w EXIF-ie (Orientation: typ ${typ}, liczba ${ile}, wartość ${wartosc}) — programy obróciłyby to zdjęcie różnie`;
+
+	test("strażnik: plik bez poprawek czyści się bez uwag, a pola tekstowe mają typ ASCII", async () => {
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(await zdjecieZPoprawionymExif(() => {}), KLUCZ, uwagi);
+		expect(uwagi).toEqual([]);
+		expect(wpisExif(czysty, 0x010f)).toEqual({ pole: 0x010f, typ: 2, ile: "Canon".length + 1 });
+	});
+
+	test("Make z tekstem za znakiem NUL: zostaje tekst do NUL, schowanego tekstu nie ma w pliku", async () => {
+		const plik = await zMakeZTekstemZaNul();
+		expect(plik.includes("SEKRET-PO-NUL")).toBe(true); // strażnik
+		expect((await exifr.parse(plik, opcje)).ifd0.Make).toBe("NIKON\u0000SEKRET-PO-NUL"); // strażnik (E2): exifr oddaje tekst za NUL
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(czysty.includes("SEKRET-PO-NUL")).toBe(false);
+		expect((await exifr.parse(czysty, opcje)).ifd0).toEqual({ Make: "NIKON", Model: "EOS R6 Mark II", Orientation: 6 });
+		expect(wpisExif(czysty, 0x010f)).toEqual({ pole: 0x010f, typ: 2, ile: "NIKON".length + 1 });
+		expect(uwagi).toEqual(["Make: obcięty za znakiem NUL"]);
+	});
+
+	// Zera za NUL to zwykłe dopełnienie pola, a spacje na końcu i brak NUL — częsty zapis aparatów: tekst zostaje, bez uwagi.
+	test.each([
+		["zera za NUL", "Canon\x00\x00\x00\x00"],
+		["spacje na końcu", "Canon   \x00"],
+		["bez NUL na końcu", "Canon"],
+	])("Make „Canon” — %s: zostaje „Canon” z jednym NUL, bez uwagi", async (_, tekst) => {
+		const wartosc = Buffer.from(tekst, "latin1");
+		const plik = await zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS.make, 0x010f, 2, wartosc.length, wartosc));
+		expect(wpisExif(plik, 0x010f)).toEqual({ pole: 0x010f, typ: 2, ile: tekst.length }); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect((await exifr.parse(czysty, opcje)).ifd0.Make).toBe("Canon");
+		expect(wpisExif(czysty, 0x010f)).toEqual({ pole: 0x010f, typ: 2, ile: "Canon".length + 1 });
+		expect(uwagi).toEqual([]);
+	});
+
+	test.each([
+		["same spacje", Buffer.from("        \x00", "latin1"), "pusty"],
+		["znak sterujący", Buffer.from("EOS\x01R6\x00", "latin1"), "znaki spoza ASCII"],
+		["129 znaków", Buffer.from("M".repeat(129) + "\x00", "latin1"), "dłuższy niż 128 znaków"],
+	])("Model — %s: pole wypada", async (_, wartosc, powod) => {
+		const plik = await zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS.model, 0x0110, 2, wartosc.length, wartosc));
+		expect(wpisExif(plik, 0x0110)).toEqual({ pole: 0x0110, typ: 2, ile: wartosc.length }); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(wpisExif(czysty, 0x0110)).toBeUndefined();
+		expect((await exifr.parse(czysty, opcje)).ifd0).toEqual({ Make: "Canon", Orientation: 6 });
+		expect(uwagi).toEqual([`Model: pominięty (${powod})`]);
+	});
+
+	test("Model ze 128 znakami: zostaje (granica długości)", async () => {
+		const model = "M".repeat(128);
+		const plik = await zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS.model, 0x0110, 2, model.length + 1, Buffer.from(model + "\x00", "latin1")));
+		expect(plik.includes(model)).toBe(true); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect((await exifr.parse(czysty, opcje)).ifd0.Model).toBe(model);
+		expect(uwagi).toEqual([]);
+	});
+
+	test("Make typu UNDEFINED (3000 B): pole wypada", async () => {
+		const dane = Buffer.from("MAKE-UNDEFINED-".repeat(200), "latin1");
+		const plik = await zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS.make, 0x010f, 7, dane.length, dane));
+		expect(plik.includes(dane)).toBe(true); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(czysty.includes("MAKE-UNDEFINED-")).toBe(false);
+		expect(wpisExif(czysty, 0x010f)).toBeUndefined();
+		expect((await exifr.parse(czysty, opcje)).ifd0).toEqual({ Model: "EOS R6 Mark II", Orientation: 6 });
+		expect(uwagi).toEqual([`Make: pominięty (typ 7, liczba ${dane.length} — wg normy ASCII, dowolna)`]);
+	});
+
+	// Wartość w samym wpisie (4 B w kolejności II); w komunikacie pierwsza wartość według typu, wpisana z ręki.
+	const OBROTY: [string, number, number, number, number][] = [
+		["LONG 6", 4, 1, 6, 6],
+		["SHORT 9", 3, 1, 9, 9],
+		["SHORT 0", 3, 1, 0, 0],
+		["SHORT z liczbą 2 (6 i 1)", 3, 2, 6 + (1 << 16), 6],
+	];
+
+	test.each(OBROTY)("Orientation %s: plik odrzucony z komunikatem o obrocie", async (_, typ, ile, bajty, pierwsza) => {
+		const plik = await zdjecieZPoprawionymExif((t) => ustawWpis(t, WPIS.orientation, 0x0112, typ, ile, bajty));
+		expect(wpisExif(plik, 0x0112)).toEqual({ pole: 0x0112, typ, ile }); // strażnik
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(`nie udało się wyczyścić pliku (${KOMUNIKAT_OBROTU(typ, ile, pierwsza)}) — nie wysyłam pliku`);
+	});
+
+	test("strażnik (E2): Orientation LONG 6 — sharp obraca zdjęcie, a Astro nie", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => ustawWpis(t, WPIS.orientation, 0x0112, 4, 1, 6));
+		expect((await sharp(plik).metadata()).orientation).toBe(6);
+		expect((await imageMetadata(plik)).orientation).not.toBe(6);
+	});
+
+	test("Orientation LONG 6: plikiDoWgrania odrzuca bez znaku wodnego", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => ustawWpis(t, WPIS.orientation, 0x0112, 4, 1, 6));
+		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow(KOMUNIKAT_OBROTU(4, 1, 6));
+		expect(nalozZnak).not.toHaveBeenCalled();
+	});
+
+	test("ISO z dwiema wartościami [100, 0]: zostaje pierwsza", async () => {
+		// Zamiast daty ISO typu SHORT z 2 wartościami w samym wpisie (kolejność II: 100, potem 0).
+		const plik = await zdjecieZPoprawionymExif((t) => ustawWpis(t, WPIS_DATA_ORYGINALU, 0x8827, 3, 2, 100));
+		expect([...(await exifr.parse(plik, opcje)).exif.ISO]).toEqual([100, 0]); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect((await exifr.parse(czysty, opcje)).exif.ISO).toBe(100);
+		expect(wpisExif(czysty, 0x8827)).toEqual({ pole: 0x8827, typ: 3, ile: 1 });
+		expect(uwagi).toEqual(["ISO: zostawiona pierwsza z 2 wartości"]);
+	});
+
+	test("LensSpecification z 3 wartościami zamiast 4: pole wypada", async () => {
+		const ulamki = Buffer.alloc(24); // 3 × RATIONAL (kolejność II): 50/1, 50/1, 14/10
+		[50, 1, 50, 1, 14, 10].forEach((v, k) => ulamki.writeUInt32LE(v, k * 4));
+		const plik = await zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS_DATA_ORYGINALU, 0xa432, 5, 3, ulamki));
+		expect((await exifr.parse(plik, opcje)).exif.LensInfo).toEqual([50, 50, 1.4]); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(wpisExif(czysty, 0xa432)).toBeUndefined();
+		expect(katalogiExif(czysty).pola.exif).toEqual([0xa434]);
+		expect(uwagi).toEqual(["LensSpecification: pominięty (typ 5, liczba 3 — wg normy RATIONAL, 4)"]);
+	});
+
+	test("DateTimeOriginal w złym formacie („2026-11-30 12:00”): pole wypada", async () => {
+		const data = "2026-11-30 12:00\x00";
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			t.write(data, TEKST_DATY, "latin1");
+			ustawWpis(t, WPIS_DATA_ORYGINALU, 0x9003, 2, data.length, TEKST_DATY);
+		});
+		expect(plik.includes("2026-11-30 12:00")).toBe(true); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(wpisExif(czysty, 0x9003)).toBeUndefined();
+		expect(czysty.includes("2026-11-30")).toBe(false);
+		expect(uwagi).toEqual(["DateTimeOriginal: pominięty (zły format daty)"]);
+	});
+
+	test("FNumber typu SRATIONAL: pole wypada", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			t.writeInt32LE(56, TEKST_DATY); // 56/10 = 5,6 na miejscu daty
+			t.writeInt32LE(10, TEKST_DATY + 4);
+			ustawWpis(t, WPIS_DATA_ORYGINALU, 0x829d, 10, 1, TEKST_DATY);
+		});
+		expect((await exifr.parse(plik, opcje)).exif.FNumber).toBe(5.6); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(wpisExif(czysty, 0x829d)).toBeUndefined();
+		expect(uwagi).toEqual(["FNumber: pominięty (typ 10, liczba 1 — wg normy RATIONAL, 1)"]);
+	});
+
+	test("Make dwa razy, pierwszy w złym zapisie (UNDEFINED), drugi „Canon”: pola nie ma", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			ustawWpis(t, WPIS.make, 0x010f, 7, 6, TEKST_CANON); // pierwszy Make: „Canon” jako UNDEFINED
+			ustawWpis(t, WPIS.artist, 0x010f, 2, 6, TEKST_CANON); // zamiast Artist drugi Make: „Canon” jako ASCII
+		});
+		const makeWPliku = katalogiExif(plik).wpisy.filter((w) => w.pole === 0x010f);
+		expect(makeWPliku).toEqual([
+			{ pole: 0x010f, typ: 7, ile: 6 },
+			{ pole: 0x010f, typ: 2, ile: 6 },
+		]); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(wpisExif(czysty, 0x010f)).toBeUndefined();
+		expect(czysty.includes("Canon")).toBe(false);
+		expect(uwagi).toEqual(["Make: pominięty (typ 7, liczba 6 — wg normy ASCII, dowolna)"]);
+	});
+});
+
+// --- EXIF 3.0: tekst typu 129 (UTF-8) (R3) ---
+// exifr nie czyta pól typu 129 i przestaje na nich czytać katalog (E1): przy Make oddaje same błędy, bez żadnego pola, a przy
+// LensModel gubi to pole i pola za nim w tym samym katalogu (w exifII() LensModel stoi pierwszy, więc ginie też DateTimeOriginal).
+// Tekst z samych znaków ASCII czyszczenie zapisuje jako ASCII (typ 2), a tekst z innymi znakami wypada.
+
+describe("wyczyscExifDoR2(): EXIF 3.0 — tekst typu 129 (UTF-8)", () => {
+	const opcje = { translateValues: false, mergeOutput: false };
+
+	test("Make typu 129 z samym ASCII: zapisany jako ASCII, exifr czyta wszystkie pola", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			t.write("NIKON\x00", TEKST_CANON, "latin1"); // na miejscu „Canon” (6 B)
+			ustawWpis(t, WPIS.make, 0x010f, 129, 6, TEKST_CANON);
+		});
+		expect((await exifr.parse(plik, opcje)).ifd0).toBeUndefined(); // strażnik (E1): exifr gubi cały IFD0
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(wpisExif(czysty, 0x010f)).toEqual({ pole: 0x010f, typ: 2, ile: "NIKON".length + 1 });
+		const dane = await exifr.parse(czysty, opcje);
+		expect(dane.ifd0).toEqual({ Make: "NIKON", Model: "EOS R6 Mark II", Orientation: 6 });
+		expect(Object.keys(dane.exif).sort()).toEqual(["DateTimeOriginal", "LensModel"]);
+		expect(dane.exif.LensModel).toBe("RF50mm F1.8 STM");
+		expect(uwagi).toEqual(["Make: zapisany jako ASCII (był UTF-8)"]);
+	});
+
+	test("Make typu 129 z tekstem za NUL: dwie uwagi — najpierw obcięcie, potem zapis jako ASCII", async () => {
+		const plik = await zdjecieZPoprawionymExif(zDopisanaWartoscia(WPIS.make, 0x010f, 129, MAKE_Z_TEKSTEM_ZA_NUL.length, MAKE_Z_TEKSTEM_ZA_NUL));
+		expect(plik.includes("SEKRET-PO-NUL")).toBe(true); // strażnik
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(czysty.includes("SEKRET-PO-NUL")).toBe(false);
+		expect((await exifr.parse(czysty, opcje)).ifd0.Make).toBe("NIKON");
+		expect(uwagi).toEqual(["Make: obcięty za znakiem NUL", "Make: zapisany jako ASCII (był UTF-8)"]);
+	});
+
+	test("LensModel typu 129 z polskimi literami: pole wypada, reszta zostaje", async () => {
+		const lensModel = Buffer.from("Łódź 50mm\x00", "utf8"); // 13 B — mieści się na miejscu „RF50mm F1.8 STM” (16 B)
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			lensModel.copy(t, TEKST_OBIEKTYWU);
+			ustawWpis(t, WPIS_LENS_MODEL, 0xa434, 129, lensModel.length, TEKST_OBIEKTYWU);
+		});
+		expect(plik.includes(lensModel)).toBe(true); // strażnik: bajty UTF-8 są w pliku
+		expect((await exifr.parse(plik, opcje)).exif?.LensModel).toBeUndefined(); // strażnik (E1): exifr nie czyta tego pola
+		const uwagi: string[] = [];
+		const czysty = wyczyscExifDoR2(plik, KLUCZ, uwagi);
+		expect(czysty.includes(lensModel.subarray(0, -1))).toBe(false);
+		expect(katalogiExif(czysty).pola).toEqual({ ifd0: [0x010f, 0x0110, 0x0112, 0x8769], exif: [0x9003] });
+		const dane = await exifr.parse(czysty, opcje);
+		expect(dane.ifd0).toEqual({ Make: "Canon", Model: "EOS R6 Mark II", Orientation: 6 });
+		expect(Object.keys(dane.exif)).toEqual(["DateTimeOriginal"]);
+		expect(uwagi).toEqual(["LensModel: pominięty (znaki spoza ASCII)"]);
+	});
+});
+
+// --- Profil kolorów ICC (R2-ICC) ---
+// Profil idzie do R2 bajt w bajt, ale tylko kompletny i bez doklejonych danych. Części profilu P3 z sharp tnie test; oczekiwane
+// liczby w komunikatach (długość profilu, nazwa tagu) liczone z PROFIL_P3. Bez profilu zdjęcie P3 zmieniłoby kolory (E4).
+
+describe("wyczyscExifDoR2(): profil kolorów ICC", () => {
+	const KOMUNIKAT_ICC = "profil kolorów ICC jest niekompletny albo ma doklejone dane";
+	// Część profilu w segmencie APP2: "ICC_PROFILE\0", numer części, liczba części i kawałek profilu.
+	const czescIcc = (numer: number, liczba: number, dane: Buffer) =>
+		segment(0xe2, Buffer.concat([Buffer.from("ICC_PROFILE\x00", "latin1"), Buffer.from([numer, liczba]), dane]));
+	// Obraz bez własnego profilu z podanymi segmentami APP2 zaraz za SOI.
+	const zCzesciami = async (...czesci: Buffer[]) => wstaw(await obraz(64, 48, 11).jpeg().toBuffer(), 2, ...czesci);
+	const polowa = Math.ceil(PROFIL_P3.length / 2);
+	const [P3_1, P3_2] = [PROFIL_P3.subarray(0, polowa), PROFIL_P3.subarray(polowa)];
+	// Kopia profilu P3 z poprawką w bajtach.
+	const zmieniony = (popraw: (p: Buffer) => void) => {
+		const p = Buffer.from(PROFIL_P3);
+		popraw(p);
+		return p;
+	};
+	const DOKLEJONE = Buffer.from("DOKLEJONE-".repeat(4), "latin1"); // 40 B
+	const PIERWSZY_TAG = PROFIL_P3.toString("latin1", 132, 136); // sygnatura pierwszego tagu z tabeli (bajty 132–135)
+
+	test("strażnik: profil P3 z sharp jest poprawny — rozmiar w nagłówku, „acsp” i tagi w granicach", () => {
+		expect(PROFIL_P3.readUInt32BE(0)).toBe(PROFIL_P3.length);
+		expect(PROFIL_P3.toString("latin1", 36, 40)).toBe("acsp");
+		const liczbaTagow = PROFIL_P3.readUInt32BE(128);
+		expect(liczbaTagow).toBeGreaterThan(0);
+		for (let t = 0; t < liczbaTagow; t++) {
+			const p = 132 + 12 * t;
+			expect(PROFIL_P3.readUInt32BE(p + 4) + PROFIL_P3.readUInt32BE(p + 8)).toBeLessThanOrEqual(PROFIL_P3.length);
+		}
+	});
+
+	test.each([1, 2])("profil P3 w %i częściach: segmenty ICC bajt w bajt, piksele bez zmian, sharp widzi ten sam profil", async (liczba) => {
+		const rozmiar = Math.ceil(PROFIL_P3.length / liczba);
+		const czesci = Array.from({ length: liczba }, (_, k) => czescIcc(k + 1, liczba, PROFIL_P3.subarray(k * rozmiar, (k + 1) * rozmiar)));
+		const plik = await zCzesciami(...czesci);
+		expect(segmentyIcc(plik)).toHaveLength(liczba); // strażnik
+		const czysty = wyczyscExifDoR2(plik, KLUCZ);
+		expect(segmentyIcc(czysty)).toEqual(czesci);
+		expect(await pikseleIObrotBezZmian(plik, czysty, dekoderPikseli(sharp))).toBe(true);
+		const [przed, po] = await Promise.all([sharp(plik).metadata(), sharp(czysty).metadata()]);
+		expect(przed.icc?.equals(PROFIL_P3)).toBe(true); // strażnik: sharp składa profil z części
+		expect(po.icc?.equals(PROFIL_P3)).toBe(true);
+	});
+
+	test.each([
+		["40 B tekstu za profilem", () => [czescIcc(1, 1, Buffer.concat([PROFIL_P3, DOKLEJONE]))], `rozmiar w nagłówku ${PROFIL_P3.readUInt32BE(0)} B, a profil ma ${PROFIL_P3.length + DOKLEJONE.length} B`],
+		["brak części 2 z 2", () => [czescIcc(1, 2, P3_1)], "brak części 2 z 2"],
+		["części w kolejności 2, 1", () => [czescIcc(2, 2, P3_2), czescIcc(1, 2, P3_1)], "części w złej kolejności albo powtórzone"],
+		["dwa razy część 1", () => [czescIcc(1, 2, P3_1), czescIcc(1, 2, P3_2)], "części w złej kolejności albo powtórzone"],
+		["różna liczba części", () => [czescIcc(1, 2, P3_1), czescIcc(2, 3, P3_2)], "części podają różną albo zerową liczbę części"],
+		["liczba części 0", () => [czescIcc(1, 0, PROFIL_P3)], "części podają różną albo zerową liczbę części"],
+		["część bez danych profilu", () => [czescIcc(1, 2, P3_1), czescIcc(2, 2, Buffer.alloc(0))], "pusta część profilu"],
+		["zepsuty znacznik „acsp”", () => [czescIcc(1, 1, zmieniony((p) => p.write("ACSP", 36, "latin1")))], "brak znacznika acsp"],
+		// Liczba tagów (bajty 128–131) za duża: tabela po 12 B na tag kończy się za profilem.
+		["tabela tagów poza profilem", () => [czescIcc(1, 1, zmieniony((p) => p.writeUInt32BE(PROFIL_P3.length, 128)))], "tabela tagów wychodzi poza profil"],
+		// Rozmiar pierwszego tagu (bajty 140–143) = cały profil: tag kończy się za profilem.
+		["tag poza profilem", () => [czescIcc(1, 1, zmieniony((p) => p.writeUInt32BE(PROFIL_P3.length, 140)))], `tag ${PIERWSZY_TAG} wychodzi poza profil`],
+		// Początek pierwszego tagu (bajty 136–139) w samej tabeli tagów.
+		["tag zaczyna się w tabeli tagów", () => [czescIcc(1, 1, zmieniony((p) => p.writeUInt32BE(132, 136)))], `tag ${PIERWSZY_TAG} wychodzi poza profil`],
+		["profil krótszy niż 132 B", () => [czescIcc(1, 1, PROFIL_P3.subarray(0, 100))], "profil krótszy niż 132 B (100 B)"],
+	] as [string, () => Buffer[], string][])("%s: plik odrzucony z dokładnym powodem", async (_, czesci, szczegol) => {
+		const plik = await zCzesciami(...czesci());
+		expect(segmentyJpeg(plik)).toContain("APP2 ICC_PROFILE"); // strażnik
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(`nie udało się wyczyścić pliku (${KOMUNIKAT_ICC} (${szczegol})) — nie wysyłam pliku`);
+	});
+
+	test("śmieci zamiast profilu: plik odrzucony", async () => {
+		const plik = await zCzesciami(czescIcc(1, 1, Buffer.from("SMIECI-".repeat(70), "latin1")));
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(`nie udało się wyczyścić pliku (${KOMUNIKAT_ICC} (`);
+	});
+
+	test("zły profil: plikiDoWgrania odrzuca bez znaku wodnego", async () => {
+		const plik = await zCzesciami(czescIcc(1, 2, P3_1));
+		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow(`${KOMUNIKAT_ICC} (brak części 2 z 2)`);
+		expect(nalozZnak).not.toHaveBeenCalled();
+	});
+});
+
+// --- Znacznik DNL (R2-DNL) ---
+// DNL zapisuje wysokość obrazu dopiero za danymi skanu. Przy wysokości 0 w SOF sharp takiego pliku nie odczyta, a obok zwykłej
+// wysokości dekoder DNL pomija (E3) — taki segment mógłby tylko chować dane. Plik z DNL czyszczenie odrzuca, zanim zdekoduje go sharp.
+
+describe("wyczyscExifDoR2(): znacznik DNL", () => {
+	const KOMUNIKAT_DNL = "znacznik DNL (wysokość obrazu zapisana za danymi obrazu) — nieobsługiwany rodzaj JPEG-a";
+	// Segment DNL (FF DC, długość 4, wysokość) tuż przed EOI, czyli za danymi jedynego skanu.
+	const zDnl = (b: Buffer, wysokosc: number) => wstaw(b, b.length - 2, Buffer.from([0xff, 0xdc, 0x00, 0x04, wysokosc >> 8, wysokosc & 0xff]));
+
+	test("strażnik (E3): DNL obok zwykłej wysokości dekoder pomija, a przy wysokości 0 w SOF sharp nie odczyta pliku", async () => {
+		const bezDnl = await obraz(64, 48).jpeg().toBuffer();
+		expect(await pikseleIObrotBezZmian(bezDnl, zDnl(bezDnl, 48), dekoderPikseli(sharp))).toBe(true);
+		const zZerem = zDnl(bezDnl, 48);
+		zZerem.writeUInt16BE(0, pozycjaSegmentu(zZerem, 0xc0) + 5); // wysokość w SOF0: za długością (2 B) i precyzją (1 B)
+		await expect(sharp(zZerem).raw().toBuffer()).rejects.toThrow();
+	});
+
+	test.each([
+		["za danymi obrazu, przy zwykłej wysokości w SOF", 48],
+		["przy wysokości 0 w SOF", 0],
+	])("DNL %s: plik odrzucony z komunikatem o DNL, a nie z błędem sharp", async (_, wysokoscWSof) => {
+		const plik = zDnl(await obraz(64, 48).jpeg().toBuffer(), 48);
+		plik.writeUInt16BE(wysokoscWSof, pozycjaSegmentu(plik, 0xc0) + 5);
+		expect(segmentyJpeg(plik)).toContain("DNL"); // segmentyJpeg dalej pokazuje DNL (np. w sprawdz-czyszczenie)
+		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(`nie udało się wyczyścić pliku (${KOMUNIKAT_DNL})`);
+		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow(KOMUNIKAT_DNL);
+		expect(nalozZnak).not.toHaveBeenCalled();
 	});
 });
 
@@ -804,7 +1190,7 @@ describe("sprawdzCzyszczenie()", () => {
 	const GPS_ZNALEZIONE = { latitude: 52.4, longitude: 16.9 };
 	const GPS_TEKST = '{"latitude":52.4,"longitude":16.9}';
 
-	test("plik do wyczyszczenia: segmenty, GPS, co zostaje i porównanie — bez problemu", async () => {
+	test("plik do wyczyszczenia: segmenty, GPS, co zostaje, poprawione pola, profil i porównanie — bez problemu", async () => {
 		const czysty = wyczyscExifDoR2(Z_APARATU, KLUCZ);
 		const { linie, problem } = await sprawdzCzyszczenie(Z_APARATU, "DSC_1.jpg", zaleznosci);
 		expect(problem).toBe(false);
@@ -813,8 +1199,76 @@ describe("sprawdzCzyszczenie()", () => {
 			`Segmenty po:    ${segmentyJpeg(czysty).join(", ")}`,
 			expect.stringMatching(/^GPS przed: \{"latitude":52\.4,"longitude":16\.9\d*\} \| po: brak$/),
 			expect.stringMatching(/^Zostaje: \{"ifd0":\{"Make":"NIKON CORPORATION",/),
+			"Poprawione pola EXIF: brak",
+			"Profil kolorów: brak",
 			"Piksele i obrót bez zmian: tak",
 		]);
+	});
+
+	// E4: exifr czyta z profilu P3 z sharp opis „sP3C” i prawa „CC0”.
+	test("zdjęcie z profilem P3: linia z opisem i prawami profilu", async () => {
+		expect(segmentyJpeg(wyczyscExifDoR2(Z_ICC, KLUCZ))).toContain("APP2 ICC_PROFILE"); // strażnik
+		const { linie, problem } = await sprawdzCzyszczenie(Z_ICC, "DSC_1.jpg", zaleznosci);
+		expect(linie).toContain("Profil kolorów: sP3C (prawa: CC0)");
+		expect(linie.at(-1)).toBe("Piksele i obrót bez zmian: tak");
+		expect(problem).toBe(false);
+	});
+
+	test("Make z tekstem za znakiem NUL: linia z poprawionym polem, bez problemu", async () => {
+		const { linie, problem } = await sprawdzCzyszczenie(await zMakeZTekstemZaNul(), "DSC_1.jpg", zaleznosci);
+		expect(linie).toContain("Poprawione pola EXIF: Make: obcięty za znakiem NUL");
+		expect(problem).toBe(false);
+	});
+
+	test("kilka poprawionych pól: uwagi po kolei, rozdzielone średnikiem", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			t.write("NIKON\x00", TEKST_CANON, "latin1");
+			ustawWpis(t, WPIS.make, 0x010f, 129, 6, TEKST_CANON); // Make typu 129
+			ustawWpis(t, WPIS_DATA_ORYGINALU, 0x8827, 3, 2, 100); // zamiast daty ISO [100, 0]
+		});
+		const { linie } = await sprawdzCzyszczenie(plik, "DSC_1.jpg", zaleznosci);
+		expect(linie).toContain("Poprawione pola EXIF: Make: zapisany jako ASCII (był UTF-8); ISO: zostawiona pierwsza z 2 wartości");
+	});
+
+	// Przy icc: true atrapa (jak w L3), poza tym prawdziwy exifr. Prawdziwy profil P3 z sharp nie ma opisu urządzenia ani opisu
+	// w kilku językach — te przypadki daje atrapa.
+	const exifrZProfilem = (odczyt: () => Promise<object>) => ({
+		gps: exifr.gps,
+		parse: ((plik: Buffer, opcje?: { icc?: boolean }) => (opcje?.icc ? odczyt() : exifr.parse(plik, opcje))) as typeof exifr.parse,
+	});
+
+	test.each([
+		[
+			"opis w dwóch językach, prawa ze spacjami, urządzenie",
+			{
+				ProfileDescription: [
+					{ lang: "en", country: "US", text: "Office monitor" },
+					{ lang: "pl", country: "PL", text: "Monitor biurowy" },
+				],
+				ProfileCopyright: "  Kalibracja 2026  ",
+				DeviceMfgDesc: "PRODUCENT-MONITORA",
+				DeviceModelDesc: ["MODEL-123"],
+			},
+			"Profil kolorów: Office monitor, Monitor biurowy (prawa: Kalibracja 2026; urządzenie: PRODUCENT-MONITORA MODEL-123)",
+		],
+		["samo urządzenie (model)", { ProfileDescription: "Display", ProfileCopyright: "CC0", DeviceModelDesc: "MODEL-123" }, "Profil kolorów: Display (prawa: CC0; urządzenie: MODEL-123)"],
+		["bez opisu i praw", {}, "Profil kolorów: bez opisu (prawa: brak)"],
+	])("profil z atrapy exifr — %s", async (_, icc, linia) => {
+		const atrapa = exifrZProfilem(async () => ({ icc }));
+		const { linie, problem } = await sprawdzCzyszczenie(Z_ICC, "DSC_1.jpg", { dekoduj: dekoderPikseli(sharp), exifr: atrapa });
+		expect(linie).toContain(linia);
+		expect(problem).toBe(false);
+	});
+
+	test("exifr nie odczytał profilu: linia z błędem exifr, ale bez problemu", async () => {
+		const atrapa = exifrZProfilem(async () => {
+			throw new Error("ICC header is too short");
+		});
+		const { linie, problem } = await sprawdzCzyszczenie(Z_ICC, "DSC_1.jpg", { dekoduj: dekoderPikseli(sharp), exifr: atrapa });
+		expect(linie).toContain("Profil kolorów: jest, ale exifr nie odczytał opisu (ICC header is too short)");
+		expect(linie).toHaveLength(7);
+		expect(linie.at(-1)).toBe("Piksele i obrót bez zmian: tak");
+		expect(problem).toBe(false);
 	});
 
 	test.each([

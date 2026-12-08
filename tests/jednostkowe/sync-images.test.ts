@@ -662,8 +662,18 @@ describe("nazwy plików bez względu na zapis polskich liter (NFC/NFD)", () => {
 			expect(nowy[0]).not.toBe(NFC); // pisownia z dysku, bez normalizacji
 		});
 
-		test("wielkość liter ma znaczenie, tak jak w bazie", () => {
-			expect(nowePliki(["DSC_1.jpg"], new Set(["dsc_1.jpg"]))).toEqual(["DSC_1.jpg"]);
+		// Windows i domyślnie Mac nie rozróżniają wielkości liter: DSC_1.JPG to ten sam plik co DSC_1.jpg w bazie.
+		test("wielkość liter bez znaczenia: ponownie wyeksportowany .JPG nie jest nowym zdjęciem", () => {
+			expect(nowePliki(["DSC_1.JPG", "DSC_2.jpg"], new Set(["DSC_1.jpg"]))).toEqual(["DSC_2.jpg"]);
+			expect(nowePliki(["dsc_1.jpg"], ["DSC_1.JPG"])).toEqual([]);
+		});
+
+		test("wielkość liter razem z różnicą NFC/NFD: NFD wielkimi literami przy NFC w bazie to nie nowe zdjęcie", () => {
+			expect(nowePliki([NFD.toUpperCase(), DRUGIE], new Set([NFC]))).toEqual([DRUGIE]);
+		});
+
+		test("kandydat w innej wielkości liter zostaje w pisowni z dysku, gdy jest nowy", () => {
+			expect(nowePliki(["DSC_9.JPG"], new Set(["DSC_1.jpg"]))).toEqual(["DSC_9.JPG"]);
 		});
 	});
 
@@ -701,9 +711,27 @@ describe("nazwy plików bez względu na zapis polskich liter (NFC/NFD)", () => {
 			expect(plikWFolderze("x.jpg", ["x.jpg", NFD])).toBe("x.jpg");
 		});
 
-		test("bez trafienia: null (także przy innej wielkości liter i przy pustej liście)", () => {
+		// Windows i domyślnie Mac nie rozróżniają wielkości liter, więc zdjęcie wyeksportowane ponownie jako .JPG
+		// to dla nich ten sam plik co .jpg w bazie.
+		test("wielkość liter bez znaczenia: zwraca nazwę z dysku", () => {
+			expect(plikWFolderze("DSC_6910.jpg", ["DSC_6910.JPG"])).toBe("DSC_6910.JPG");
+			expect(plikWFolderze("X.JPG", ["x.jpg"])).toBe("x.jpg");
+		});
+
+		test("wielkość liter razem z różnicą NFC/NFD", () => {
+			expect(plikWFolderze(NFC, [NFD.toUpperCase()])).toBe(NFD.toUpperCase());
+		});
+
+		// Na Linuksie w jednym folderze mogą leżeć dwa pliki różniące się tylko wielkością liter.
+		test("dokładna nazwa wygrywa z inną wielkością liter, bez względu na kolejność na liście", () => {
+			expect(plikWFolderze("DSC_1.jpg", ["DSC_1.JPG", "DSC_1.jpg"])).toBe("DSC_1.jpg");
+			expect(plikWFolderze("DSC_1.jpg", ["DSC_1.jpg", "DSC_1.JPG"])).toBe("DSC_1.jpg");
+			expect(plikWFolderze("DSC_1.JPG", ["DSC_1.jpg", "DSC_1.JPG"])).toBe("DSC_1.JPG");
+		});
+
+		test("bez trafienia: null (inna nazwa i pusta lista)", () => {
 			expect(plikWFolderze(NFC, [DRUGIE, "x.jpg"])).toBeNull();
-			expect(plikWFolderze("X.JPG", ["x.jpg"])).toBeNull();
+			expect(plikWFolderze("DSC_2.jpg", ["DSC_1.JPG"])).toBeNull();
 			expect(plikWFolderze(NFC, [])).toBeNull();
 		});
 	});
@@ -866,15 +894,28 @@ describe("liczbaLubNull() i tekstLubNull()", () => {
 		expect(tekstLubNull("  NIKON \u0000x")).toBe("NIKON");
 	});
 
-	// Znaki sterujące i niewidoczne (Unicode Cc i Cf) znikają: dzwonek \u0007, spacja zerowej szerokości \u200B, BOM \uFEFF.
+	// Znaki sterujące (Unicode Cc) zamieniają się na spację: tabulator \t, koniec wiersza \r\n, dzwonek \u0007.
+	// Znaki niewidoczne (Cf) znikają: spacja zerowej szerokości \u200B, BOM \uFEFF.
 	// W teście tylko jako zapis \uXXXX (pułapka 9) — dosłowne znaki są niewidoczne i edytor mógłby je po cichu zgubić.
-	test("znaki sterujące i niewidoczne (Cc i Cf) są usuwane", () => {
-		expect(tekstLubNull("Canon\u0007 EOS\u200B R6\uFEFF")).toBe("Canon EOS R6");
+	test("znak sterujący (Cc) zamieniany na spację, żeby słowa się nie sklejały", () => {
+		expect(tekstLubNull("Canon\tEOS R6")).toBe("Canon EOS R6");
+		expect(tekstLubNull("Canon\u0007EOS")).toBe("Canon EOS");
+	});
+
+	test("dwie spacje obok siebie zostają (HTML pokazuje je jako jedną)", () => {
+		expect(tekstLubNull("Canon\r\nEOS")).toBe("Canon  EOS");
+		expect(tekstLubNull("Canon\u0007 EOS\u200B R6\uFEFF")).toBe("Canon  EOS R6");
+	});
+
+	test("znak niewidoczny (Cf) usuwany, bez spacji", () => {
+		expect(tekstLubNull("EOS\u200BR6")).toBe("EOSR6");
+		expect(tekstLubNull("EOS\uFEFFR6")).toBe("EOSR6");
 	});
 
 	test("tekst z samych znaków niewidocznych i spacji daje null", () => {
 		expect(tekstLubNull("\u200B\uFEFF ")).toBeNull();
 		expect(tekstLubNull("\u0007\u200B")).toBeNull();
+		expect(tekstLubNull("\t\u200B\uFEFF ")).toBeNull();
 	});
 
 	test("polskie litery i zwykłe spacje zostają", () => {
@@ -887,6 +928,8 @@ describe("liczbaLubNull() i tekstLubNull()", () => {
 		expect(tekstLubNull("NIKON\u0000SEKRET\u200B")).toBe("NIKON");
 		expect(tekstLubNull("\u200BNIKON\u0000SEKRET")).toBe("NIKON");
 		expect(tekstLubNull("\u200B\u0000SEKRET")).toBeNull();
+		// NUL to też znak sterujący: zamieniony na spację przed obcięciem dokleiłby SEKRET do wyniku.
+		expect(tekstLubNull("NIKON\u0000SEKRET\tX")).toBe("NIKON");
 	});
 });
 

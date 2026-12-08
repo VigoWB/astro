@@ -239,7 +239,7 @@ async function sprawdzWymiary(db, pominPlik = null) {
   const wiersze = db.prepare('SELECT id, nazwa_pliku, szerokosc, wysokosc FROM zdjecia').all();
   const uzupelnij = db.prepare('UPDATE zdjecia SET szerokosc = ?, wysokosc = ? WHERE id = ?');
   let uzupelnione = 0;
-  // Zawartość images/ raz; plik szukany po nazwie bez względu na zapis polskich liter (NFC z Windowsa, NFD z Maca).
+  // Zawartość images/ raz; plik szukany po nazwie bez względu na zapis polskich liter (NFC z Windowsa, NFD z Maca) i wielkość liter (.JPG a .jpg).
   const pliki = existsSync(IMAGES_DIR) ? readdirSync(IMAGES_DIR) : [];
 
   for (const w of wiersze) {
@@ -592,7 +592,7 @@ async function dodajNoweZdjecia(db) {
   ostrzezOPominietych(pominiete, bezOznaczenia);
   ostrzezOPlikachPrzedBezPary(zdjecia, [...kandydaci, ...wgrane]);
 
-  const doWgrania = nowePliki(kandydaci, wgrane); // zapis polskich liter (NFC/NFD) bez znaczenia
+  const doWgrania = nowePliki(kandydaci, wgrane); // zapis polskich liter (NFC/NFD) i wielkość liter bez znaczenia
   const juzWgrane = kandydaci.length - doWgrania.length;
 
   if (doWgrania.length === 0) {
@@ -908,7 +908,7 @@ async function podmienPlik(db, nazwaPliku) {
     return;
   }
 
-  // "po" leży w images/ pod nazwą z dysku (może być w innym zapisie polskich liter niż w bazie), "przed" szuka nazwaWersjiPrzed().
+  // "po" leży w images/ pod nazwą z dysku (może być w innym zapisie polskich liter albo wielkości liter, np. .JPG, niż w bazie), "przed" szuka nazwaWersjiPrzed().
   const plikiZFolderu = existsSync(IMAGES_DIR) ? readdirSync(IMAGES_DIR) : [];
   const plikPo = plikWFolderze(wiersz.nazwa_pliku, plikiZFolderu);
   const sciezkaPo = `${IMAGES_DIR}/${plikPo ?? wiersz.nazwa_pliku}`;

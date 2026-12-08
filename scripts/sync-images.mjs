@@ -47,7 +47,7 @@ import { AwsClient } from 'aws4fetch';
 import sharp from 'sharp';
 import { readFile, readdir, mkdir, open, rename, rm } from 'node:fs/promises';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import readline from 'node:readline';
 import {
   kluczeDoUsuniecia,
@@ -55,6 +55,10 @@ import {
   ostrzezenieOScaleniu,
   radaPoPrzerwanejPodmianie,
   wybierzPlikPrzed,
+  takaSamaNazwa,
+  nowePliki,
+  wierszPoNazwie,
+  plikWFolderze,
   czyJpg,
   wybierzZdjecia,
   czyDodacBezPrzed,
@@ -64,9 +68,14 @@ import {
   rozbijNaNumery,
   zdjeciaTracaceWyroznienie,
   wymiaryZMetadanych,
+  POLA_EXIF_DO_BAZY,
+  ostrzezenieOdczytuExif,
   exifDoBazy,
   polaczExifPary,
   zapiszPodmianeWBazie,
+  ZNAK_SZEROKOSC,
+  NAJMNIEJSZE_LOGO,
+  sprawdzRozmiarDoZnaku,
   dekoderPikseli,
   plikiDoWgrania,
   TABELA_ZDJEC,
@@ -201,7 +210,11 @@ async function pobierzExif(sciezka) {
   let exif = {};
   try {
     // Node 26 psuje czytanie po ścieżce w exifr 7.1.3 — podajemy gotowy bufor zamiast ścieżki.
-    exif = (await exifr.parse(await readFile(sciezka), { pick: ['ISO', 'FNumber', 'FocalLength', 'ExposureTime', 'CreateDate', 'Make', 'Model', 'LensModel'] })) ?? {};
+    const wynik = await exifr.parse(await readFile(sciezka), { pick: POLA_EXIF_DO_BAZY });
+    // exifr przy polu w nietypowym zapisie nie rzuca błędu, tylko oddaje { errors } — bez ostrzeżenia EXIF zniknąłby po cichu.
+    const ostrzezenie = ostrzezenieOdczytuExif(wynik, sciezka);
+    if (ostrzezenie) console.warn(ostrzezenie);
+    exif = wynik ?? {};
   } catch {
     console.warn('⚠️  Nie udało się odczytać EXIF dla:', sciezka);
   }
@@ -226,17 +239,20 @@ async function sprawdzWymiary(db, pominPlik = null) {
   const wiersze = db.prepare('SELECT id, nazwa_pliku, szerokosc, wysokosc FROM zdjecia').all();
   const uzupelnij = db.prepare('UPDATE zdjecia SET szerokosc = ?, wysokosc = ? WHERE id = ?');
   let uzupelnione = 0;
+  // Zawartość images/ raz; plik szukany po nazwie bez względu na zapis polskich liter (NFC z Windowsa, NFD z Maca).
+  const pliki = existsSync(IMAGES_DIR) ? readdirSync(IMAGES_DIR) : [];
 
   for (const w of wiersze) {
-    const sciezka = `${IMAGES_DIR}/${w.nazwa_pliku}`;
+    const plik = plikWFolderze(w.nazwa_pliku, pliki);
     const maWymiary = Boolean(w.szerokosc && w.wysokosc);
 
-    if (!existsSync(sciezka)) {
+    if (plik === null) {
       if (!maWymiary) {
         console.warn(`⚠️  Brak wymiarów dla ${w.nazwa_pliku}, a pliku nie ma lokalnie w ${IMAGES_DIR}/ — strona pominie to zdjęcie.`);
       }
       continue;
     }
+    const sciezka = `${IMAGES_DIR}/${plik}`; // nazwa w pisowni z dysku
 
     let wymiary;
     try {
@@ -249,7 +265,10 @@ async function sprawdzWymiary(db, pominPlik = null) {
     if (!maWymiary) {
       uzupelnij.run(wymiary.szerokosc, wymiary.wysokosc, w.id);
       uzupelnione++;
-    } else if ((wymiary.szerokosc !== w.szerokosc || wymiary.wysokosc !== w.wysokosc) && w.nazwa_pliku !== pominPlik) {
+    } else if (
+      (wymiary.szerokosc !== w.szerokosc || wymiary.wysokosc !== w.wysokosc) &&
+      !(pominPlik !== null && takaSamaNazwa(w.nazwa_pliku, pominPlik)) // pominPlik bywa null (inny tryb niż --podmien)
+    ) {
       console.warn(
         `⚠️  ${w.nazwa_pliku}: plik w ${IMAGES_DIR}/ ma ${wymiary.szerokosc}×${wymiary.wysokosc}, a zdjęcie w galerii ${w.szerokosc}×${w.wysokosc}.\n` +
         `   Nowa wersja tego zdjęcia? Wgraj ją: npm run sync-images -- --podmien ${w.nazwa_pliku}\n` +
@@ -403,10 +422,11 @@ async function wyslijBuforDoR2(bufor, kluczR2, contentType) {
 // logo jest ciemne i półprzezroczyste, na ciemnym — jasne; cienka obwódka w przeciwnym
 // kolorze odcina je od tła, więc listki i korzenie widać i na bieli, i na czerni.
 // Z pliku bierzemy tylko kształt logo (kanał przezroczystości), jego kolor nie ma tu znaczenia.
-// Znak jest "wypalony" w kopii w R2 — po zmianie logo albo liczb niżej każde zdjęcie
-// trzeba wgrać ponownie przez --podmien.
+// Znak jest "wypalony" w kopii w R2 — po zmianie logo albo liczb niżej (i ZNAK_SZEROKOSC oraz NAJMNIEJSZE_LOGO
+// z sync-images-funkcje.mjs) każde zdjęcie trzeba wgrać ponownie przez --podmien.
+// Szerokość logo (ZNAK_SZEROKOSC, część krótszego boku zdjęcia) i najmniejsze logo (NAJMNIEJSZE_LOGO, 48 px) są w module:
+// z nich liczy się też próg „zdjęcie za małe na znak wodny” (sprawdzRozmiarDoZnaku).
 const LOGO_PATH = 'src/assets/logo.svg';
-const ZNAK_SZEROKOSC = 0.22;  // szerokość logo jako część krótszego boku zdjęcia
 const ZNAK_MARGINES = 0.03;   // odstęp od krawędzi, też jako część krótszego boku
 const ZNAK_PROG_JASNOSCI = 0.55; // średnia jasność tła pod logo (0 = czarne, 1 = białe), od której logo jest ciemne
 // Kolory z tokenów global.css: paper (#f6f6f3) i cien (#171512). Krycie: 0 = niewidoczne, 1 = pełne.
@@ -433,6 +453,8 @@ async function nalozZnak(bufor) {
   // bez EXIF-u, więc obrót "wypalamy" w piksele (autoOrient() niżej) — inaczej zdjęcie
   // leżałoby na boku — a położenie logo liczymy już dla wymiarów po obrocie.
   const [width, height] = (meta.orientation ?? 1) >= 5 ? [meta.height, meta.width] : [meta.width, meta.height];
+  // Za małe zdjęcie to czytelny błąd tu, a nie angielski błąd sharp w composite() niżej.
+  sprawdzRozmiarDoZnaku(width, height);
 
   if (!logoSvg) {
     try {
@@ -444,7 +466,7 @@ async function nalozZnak(bufor) {
 
   // Wielkość od krótszego boku — na zdjęciu poziomym i pionowym znak wygląda tak samo.
   const krotszyBok = Math.min(width, height);
-  const szerokoscLogo = Math.max(48, Math.round(krotszyBok * ZNAK_SZEROKOSC));
+  const szerokoscLogo = Math.max(NAJMNIEJSZE_LOGO, Math.round(krotszyBok * ZNAK_SZEROKOSC));
   const margines = Math.round(krotszyBok * ZNAK_MARGINES);
   const rozmycie = Math.max(0.6, szerokoscLogo * 0.006); // grubość obwódki — mała, żeby szczegóły się nie zlewały
   const zapas = Math.ceil(rozmycie * 3); // pusty pas dookoła logo, żeby obwódka się nie ucięła
@@ -505,9 +527,10 @@ const dekoduj = dekoderPikseli(sharp);
 // i wersję ze znakiem wodnym, zrobioną z czystego pliku. Wszystko, co może się nie udać na
 // samym pliku (PNG, uszkodzony JPEG, nieczytelny EXIF), dzieje się tu — PRZED pierwszym
 // wgraniem do R2 i przed pytaniem o opis, więc taki błąd nie zostawia w R2 połowy zdjęcia
-// ani wpisanego na darmo opisu.
-async function przygotujDoWgrania(sciezkaLokalna, kluczR2) {
-  return plikiDoWgrania(await readFile(sciezkaLokalna), kluczR2, { nalozZnak, dekoduj });
+// ani wpisanego na darmo opisu. `wersja` ('po' albo 'przed') i nazwa pliku z dysku trafiają do komunikatu błędu,
+// żeby było wiadomo, który plik zawiódł.
+async function przygotujDoWgrania(sciezkaLokalna, kluczR2, wersja) {
+  return plikiDoWgrania(await readFile(sciezkaLokalna), kluczR2, { nalozZnak, dekoduj, wersja, nazwa: basename(sciezkaLokalna) });
 }
 
 async function wgrajDoR2(pliki) {
@@ -569,7 +592,7 @@ async function dodajNoweZdjecia(db) {
   ostrzezOPominietych(pominiete, bezOznaczenia);
   ostrzezOPlikachPrzedBezPary(zdjecia, [...kandydaci, ...wgrane]);
 
-  const doWgrania = kandydaci.filter((f) => !wgrane.has(f));
+  const doWgrania = nowePliki(kandydaci, wgrane); // zapis polskich liter (NFC/NFD) bez znaczenia
   const juzWgrane = kandydaci.length - doWgrania.length;
 
   if (doWgrania.length === 0) {
@@ -630,8 +653,8 @@ async function dodajNoweZdjecia(db) {
       const wymiary = await pobierzWymiary(sciezkaPo);
       const exif = await pobierzExifZPary(maWersjePrzed ? sciezkaPrzed : null, sciezkaPo);
       const pliki = [
-        ...(await przygotujDoWgrania(sciezkaPo, kluczR2Po)),
-        ...(maWersjePrzed ? await przygotujDoWgrania(sciezkaPrzed, kluczR2Przed) : []),
+        ...(await przygotujDoWgrania(sciezkaPo, kluczR2Po, 'po')),
+        ...(maWersjePrzed ? await przygotujDoWgrania(sciezkaPrzed, kluczR2Przed, 'przed') : []),
       ];
 
       const dostepneKategorie = pobierzUzywaneKategorie(db); // odświeżone, żeby widzieć też kategorię dodaną chwilę wcześniej w tym samym uruchomieniu
@@ -820,7 +843,8 @@ async function zarzadzajWyroznieniami(db) {
 
 // --- Tryb "usuń": TRWALE kasuje zdjęcie z R2, bazy i galeria.json ---
 async function usunZdjecie(db, nazwaPliku) {
-  const wiersz = db.prepare('SELECT * FROM zdjecia WHERE nazwa_pliku = ?').get(nazwaPliku);
+  // Szukamy w module, a nie w SQL: nazwa wpisana z klawiatury jest zwykle NFC, a w bazie z Maca może być NFD.
+  const wiersz = wierszPoNazwie(db.prepare('SELECT * FROM zdjecia').all(), nazwaPliku);
 
   if (!wiersz) {
     console.error(`❌ Nie znaleziono w bazie zdjęcia "${nazwaPliku}" (podaj samą nazwę pliku, co do litery).`);
@@ -836,7 +860,7 @@ async function usunZdjecie(db, nazwaPliku) {
   console.log('   To działanie jest NIEODWRACALNE.');
   pobierzKlienta(); // klucze R2 sprawdzone, zanim zapytamy o potwierdzenie
   const potwierdzenie = await zapytaj(`   Wpisz dokładnie "${wiersz.nazwa_pliku}", żeby potwierdzić: `);
-  if (potwierdzenie !== wiersz.nazwa_pliku) {
+  if (!takaSamaNazwa(potwierdzenie, wiersz.nazwa_pliku)) {
     console.log('   Anulowano — nic nie zmieniono.\n');
     return;
   }
@@ -875,7 +899,8 @@ async function podmienPlik(db, nazwaPliku) {
     return;
   }
 
-  const wiersz = db.prepare('SELECT * FROM zdjecia WHERE nazwa_pliku = ?').get(nazwaPliku);
+  // Wiersz szukamy po nazwie bez względu na zapis polskich liter (NFC/NFD); dalej bierzemy nazwę z bazy, nie z argumentu.
+  const wiersz = wierszPoNazwie(db.prepare('SELECT * FROM zdjecia').all(), nazwaPliku);
 
   if (!wiersz) {
     console.error(`❌ "${nazwaPliku}" nie ma jeszcze w bazie — dodaj je zwykłym "npm run sync-images".`);
@@ -883,10 +908,13 @@ async function podmienPlik(db, nazwaPliku) {
     return;
   }
 
-  const sciezkaPo = `${IMAGES_DIR}/${nazwaPliku}`;
-  const nazwaPrzed = nazwaWersjiPrzed(nazwaPliku);
+  // "po" leży w images/ pod nazwą z dysku (może być w innym zapisie polskich liter niż w bazie), "przed" szuka nazwaWersjiPrzed().
+  const plikiZFolderu = existsSync(IMAGES_DIR) ? readdirSync(IMAGES_DIR) : [];
+  const plikPo = plikWFolderze(wiersz.nazwa_pliku, plikiZFolderu);
+  const sciezkaPo = `${IMAGES_DIR}/${plikPo ?? wiersz.nazwa_pliku}`;
+  const nazwaPrzed = nazwaWersjiPrzed(wiersz.nazwa_pliku);
   const sciezkaPrzed = `${IMAGES_DIR}/${nazwaPrzed}`;
-  const maPo = existsSync(sciezkaPo);
+  const maPo = plikPo !== null;
   const maPrzed = existsSync(sciezkaPrzed);
 
   if (!maPo && !maPrzed) {
@@ -901,7 +929,7 @@ async function podmienPlik(db, nazwaPliku) {
     console.log(`   "przed" znaleziono lokalnie — ${wiersz.r2_klucz_przed ? 'nadpisze wersję w R2.' : 'doda nową wersję "przed".'}`);
   }
 
-  const kluczPo = wiersz.r2_klucz ?? `zdjecia/${nazwaPliku}`;
+  const kluczPo = wiersz.r2_klucz ?? `zdjecia/${wiersz.nazwa_pliku}`;
   const kluczPrzed = maPrzed ? (wiersz.r2_klucz_przed ?? `zdjecia/${nazwaPrzed}`) : wiersz.r2_klucz_przed;
 
   // Najpierw wszystko lokalnie (wymiary, EXIF, czyszczenie i porównanie pikseli, znak wodny) —
@@ -911,8 +939,8 @@ async function podmienPlik(db, nazwaPliku) {
   const wymiary = maPo ? await pobierzWymiary(sciezkaPo) : { szerokosc: wiersz.szerokosc, wysokosc: wiersz.wysokosc };
   const exif = await pobierzExifZPary(maPrzed ? sciezkaPrzed : null, maPo ? sciezkaPo : null);
   const pliki = [
-    ...(maPo ? await przygotujDoWgrania(sciezkaPo, kluczPo) : []),
-    ...(maPrzed ? await przygotujDoWgrania(sciezkaPrzed, kluczPrzed) : []),
+    ...(maPo ? await przygotujDoWgrania(sciezkaPo, kluczPo, 'po') : []),
+    ...(maPrzed ? await przygotujDoWgrania(sciezkaPrzed, kluczPrzed, 'przed') : []),
   ];
 
   pobierzKlienta(); // klucze R2 sprawdzone, zanim zapytamy o potwierdzenie

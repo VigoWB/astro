@@ -1,10 +1,12 @@
 /**
  * sync-images-funkcje.mjs
  *
- * Czyste funkcje skryptu sync-images: nazwy par przed/po, wybór plików z images/, odpowiedź na pytanie
- * o brak „przed”, klucze R2 i podpowiedzi do błędów R2, opcje wiersza poleceń,
- * numery w --wyroznij, wymiary i dane z aparatu do bazy (z wyniku sharp i exifr), czyszczenie plików do R2
- * (biała lista metadanych, porównanie pikseli) i zamiana galeria.json ↔ baza SQLite (też zapis po --podmien).
+ * Czyste funkcje skryptu sync-images: nazwy par przed/po i porównywanie nazw plików bez względu na zapis
+ * polskich liter (NFC/NFD), wybór plików z images/, odpowiedź na pytanie o brak „przed”, klucze R2 i podpowiedzi
+ * do błędów R2, opcje wiersza poleceń, numery w --wyroznij, wymiary i dane z aparatu do bazy (z wyniku sharp
+ * i exifr, z ostrzeżeniem przy nieczytelnym EXIF-ie), czyszczenie plików do R2 (biała lista metadanych w zapisie
+ * z normy, kontrola profilu ICC, porównanie pikseli), rozmiar zdjęcia pod znak wodny, sprawdzanie plików dla
+ * sprawdz-czyszczenie.mjs i zamiana galeria.json ↔ baza SQLite ze sprawdzaniem pól (też zapis po --podmien).
  * Importują go scripts/sync-images.mjs, scripts/sprawdz-czyszczenie.mjs i testy Vitesta
  * (tests/jednostkowe/sync-images.test.ts, tests/integracyjne/sync-images.test.ts,
  * tests/integracyjne/galeria.test.ts).
@@ -93,10 +95,18 @@ export function nazwyWersjiPrzed(nazwaPliku) {
   return nazwy;
 }
 
+// Polskie litery da się zapisać na dwa sposoby: "ń" jako jeden znak (NFC, tak zapisuje Windows) albo "n" ze znakiem
+// łączonym U+0301 (NFD, tak zapisuje Mac). Dla człowieka to ta sama nazwa, dla porównania znak w znak — dwie różne.
+// Bez normalizacji plik skopiowany z Maca nie znalazłby pary „przed” ani wiersza w bazie, a zdjęcie poszłoby do R2
+// drugi raz pod nowym kluczem. Nazwy zapisywane w bazie i klucze R2 zostają w postaci z dysku — normalizujemy
+// tylko przy porównywaniu.
+// Do szukania pliku „przed” wielkość liter nie ma znaczenia (jak dotąd); tu NFC i małe litery.
+const dlaPorownania = (nazwa) => nazwa.normalize('NFC').toLowerCase();
+
 /**
  * Plik "przed" dla pliku "po" spośród podanych nazw plików (np. zawartości images/).
- * Wielkość liter bez znaczenia, zwraca nazwę w pisowni z listy. Gdy żadnej nie ma —
- * pierwszą nazwę z nazwyWersjiPrzed() (do komunikatu „nie ma pliku …”).
+ * Wielkość liter i zapis polskich liter (NFC/NFD) bez znaczenia, zwraca nazwę w pisowni z listy. Gdy żadnej
+ * nie ma — pierwszą nazwę z nazwyWersjiPrzed() (do komunikatu „nie ma pliku …”).
  * @param {string} nazwaPliku nazwa pliku "po"
  * @param {string[]} pliki nazwy plików, wśród których szukamy
  * @returns {string} nazwa pliku "przed"
@@ -104,10 +114,53 @@ export function nazwyWersjiPrzed(nazwaPliku) {
 export function wybierzPlikPrzed(nazwaPliku, pliki) {
   const kandydaci = nazwyWersjiPrzed(nazwaPliku);
   for (const kandydat of kandydaci) {
-    const plik = pliki.find((f) => f.toLowerCase() === kandydat.toLowerCase());
+    const plik = pliki.find((f) => dlaPorownania(f) === dlaPorownania(kandydat));
     if (plik) return plik;
   }
   return kandydaci[0];
+}
+
+/**
+ * Czy to ta sama nazwa pliku, jeśli pominąć różnicę w zapisie polskich liter (NFC/NFD). Poza tym znak w znak:
+ * wielkość liter ma znaczenie, tak jak w bazie i w kluczach R2.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function takaSamaNazwa(a, b) {
+  return a.normalize('NFC') === b.normalize('NFC');
+}
+
+/**
+ * Kandydaci, których nie ma jeszcze wśród wgranych zdjęć (zapis polskich liter bez znaczenia).
+ * @param {string[]} kandydaci nazwy plików z images/ (zwykle wynik wybierzZdjecia().kandydaci)
+ * @param {Set<string> | string[]} wgrane nazwy zdjęć z bazy
+ * @returns {string[]} w kolejności kandydatów, w pisowni z dysku
+ */
+export function nowePliki(kandydaci, wgrane) {
+  const znane = new Set([...wgrane].map((nazwa) => nazwa.normalize('NFC')));
+  return kandydaci.filter((nazwa) => !znane.has(nazwa.normalize('NFC')));
+}
+
+/**
+ * Pierwszy wiersz z bazy o tej nazwie pliku (zapis polskich liter bez znaczenia).
+ * @template {{ nazwa_pliku: string }} W
+ * @param {W[]} wiersze wiersze z tabeli zdjecia
+ * @param {string} nazwa szukana nazwa pliku
+ * @returns {W | null} null, gdy nie ma takiego zdjęcia
+ */
+export function wierszPoNazwie(wiersze, nazwa) {
+  return wiersze.find((wiersz) => takaSamaNazwa(wiersz.nazwa_pliku, nazwa)) ?? null;
+}
+
+/**
+ * Nazwa pliku w folderze (np. images/) odpowiadająca podanej nazwie (zapis polskich liter bez znaczenia).
+ * @param {string} nazwa szukana nazwa pliku, np. z bazy
+ * @param {string[]} pliki nazwy plików z folderu
+ * @returns {string | null} nazwa w pisowni z dysku (po niej otwieramy plik) albo null, gdy pliku nie ma
+ */
+export function plikWFolderze(nazwa, pliki) {
+  return pliki.find((plik) => takaSamaNazwa(plik, nazwa)) ?? null;
 }
 
 // Do R2 wysyłamy tylko JPG: tylko ten format umiemy wyczyścić bez ponownej kompresji
@@ -235,10 +288,10 @@ export function radaPoPrzerwanejPodmianie(plik, bladGlobalny) {
  * @returns {{ plik: string, pasujacePo: string }[]} w kolejności z listy zdjecia
  */
 export function plikiPrzedBezPary(zdjecia, nazwyPo) {
-  const oczekiwane = new Set(nazwyPo.flatMap((n) => nazwyWersjiPrzed(n)).map((n) => n.toLowerCase()));
+  const oczekiwane = new Set(nazwyPo.flatMap((n) => nazwyWersjiPrzed(n)).map(dlaPorownania));
   const wynik = [];
   for (const plik of zdjecia) {
-    if (/przed_/i.test(plik) && !oczekiwane.has(plik.toLowerCase())) {
+    if (/przed_/i.test(plik) && !oczekiwane.has(dlaPorownania(plik))) {
       // Podpowiedź: dawny sposób ("przed_" na początku albo obok "EDYCJA_") — "po" to nazwa
       // bez "przed_"; obecny — "EDYCJA_" w miejscu "PRZED_".
       const pasujacePo = /^przed_|EDYCJA_/i.test(plik) ? plik.replace(/przed_/i, '') : plik.replace(/przed_/i, 'EDYCJA_');
@@ -366,15 +419,19 @@ export function liczbaLubNull(wartosc) {
 }
 
 // Tekst za znakiem NUL odpada: exifr oddaje pole EXIF razem z nim (np. Make "NIKON\u0000…"), a z bazy
-// trafiłby do publicznego galeria.json.
+// trafiłby do publicznego galeria.json. Z tego, co zostanie, znikają znaki sterujące i niewidoczne (kategorie
+// Unicode Cc i Cf, np. \u0007, \u200B, \uFEFF) — w nazwie aparatu nie mają czego szukać, a w galeria.json
+// byłyby niewidoczne dla człowieka. Kolejność ma znaczenie: najpierw obcięcie na NUL, żeby tekst za nim
+// nie dokleił się do reszty po usunięciu znaków. Polskie litery i zwykłe spacje zostają.
 /**
- * Tekst do pierwszego znaku NUL, przycięty; pusty tekst i wartość, która nie jest tekstem, dają null.
+ * Tekst do pierwszego znaku NUL, bez znaków sterujących i niewidocznych (Unicode Cc i Cf), przycięty;
+ * pusty tekst i wartość, która nie jest tekstem, dają null.
  * @param {unknown} wartosc
  * @returns {string | null}
  */
 export function tekstLubNull(wartosc) {
   if (typeof wartosc !== 'string') return null;
-  return wartosc.split('\u0000')[0].trim() || null;
+  return wartosc.split('\u0000')[0].replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || null;
 }
 
 // --- Wymiary i dane z aparatu do bazy ---
@@ -402,6 +459,33 @@ export function wymiaryZMetadanych(meta) {
   }
 
   return { szerokosc: width, wysokosc: height };
+}
+
+// Pola, które skrypt prosi exifr o odczyt z pliku (opcja `pick`) — dokładnie te, które potem czyta exifDoBazy().
+/**
+ * Nazwy pól EXIF z exifr, zapisywane w bazie (kolejność jak w exifDoBazy()).
+ * @type {string[]}
+ */
+export const POLA_EXIF_DO_BAZY = ['ISO', 'FNumber', 'FocalLength', 'ExposureTime', 'CreateDate', 'Make', 'Model', 'LensModel'];
+
+// exifr przy polu w nietypowym zapisie (np. tekst typu 129 z EXIF-u 3.0) nie rzuca błędu, tylko zwraca
+// { errors: [...] } i gubi to pole oraz pola za nim (przy Make — cały IFD0). Bez tego ostrzeżenia galeria.json
+// dostałby po cichu pusty EXIF. Plik dalej idzie do R2: czyszczenie kopii radzi sobie z typem 129.
+/**
+ * Ostrzeżenie dla zdjęcia, którego EXIF exifr odczytał tylko częściowo (wynik z listą `errors`).
+ * @param {Record<string, any> | null | undefined} wynik wynik exifr.parse(); lista `errors` pojawia się tylko przy błędach odczytu
+ * @param {string} sciezka ścieżka pliku (do komunikatu)
+ * @returns {string | null} tekst ostrzeżenia albo null, gdy exifr nie zgłosił błędów
+ */
+export function ostrzezenieOdczytuExif(wynik, sciezka) {
+  const bledy = wynik?.errors;
+  if (!Array.isArray(bledy) || bledy.length === 0) return null;
+  // W exifr 7.1.3 element listy bywa tekstem albo Error.
+  const opis = bledy.map((blad) => String(blad?.message ?? blad)).join('; ');
+  return (
+    `⚠️  Nie udało się odczytać części danych z aparatu (EXIF) z ${sciezka}: ${opis} — przy tym zdjęciu galeria może pokazać mniej ` +
+    'danych z aparatu albo żadnych. Skrypt działa dalej; jeśli te dane są potrzebne, wklej ten komunikat do czatu z Claude.'
+  );
 }
 
 /**
@@ -895,6 +979,33 @@ export function segmentyJpeg(bufor) {
   return lista;
 }
 
+// --- Rozmiar zdjęcia pod znak wodny ---
+
+// Znak wodny (nalozZnak w scripts/sync-images.mjs) ma szerokość ZNAK_SZEROKOSC krótszego boku zdjęcia, ale nigdy
+// mniej niż NAJMNIEJSZE_LOGO px. Poniżej progu logo musiałoby być mniejsze niż te 48 px (a przy zdjęciu mniejszym
+// niż ok. 52×46 px sharp rzucał w composite angielski błąd), więc takie zdjęcie zatrzymujemy z czytelnym komunikatem.
+// Po zmianie którejś z tych liczb trzeba wgrać zdjęcia ponownie przez --podmien (znak jest „wypalony” w kopii w R2).
+/** Szerokość logo jako część krótszego boku zdjęcia. */
+export const ZNAK_SZEROKOSC = 0.22;
+/** Najmniejsza szerokość logo w pikselach — logo nigdy nie jest węższe. */
+export const NAJMNIEJSZE_LOGO = 48;
+/** Najkrótszy bok zdjęcia (px), przy którym logo ma jeszcze przynajmniej NAJMNIEJSZE_LOGO. Liczony, nie wpisany na sztywno. */
+export const NAJMNIEJSZY_BOK_DO_ZNAKU = Math.ceil(NAJMNIEJSZE_LOGO / ZNAK_SZEROKOSC);
+
+/**
+ * Rzuca błąd, gdy zdjęcie jest za małe na znak wodny: krótszy bok mniejszy niż NAJMNIEJSZY_BOK_DO_ZNAKU.
+ * @param {number} szerokosc szerokość po obrocie (tak, jak widzi ją przeglądarka)
+ * @param {number} wysokosc wysokość po obrocie
+ * @returns {void}
+ */
+export function sprawdzRozmiarDoZnaku(szerokosc, wysokosc) {
+  if (Math.min(szerokosc, wysokosc) < NAJMNIEJSZY_BOK_DO_ZNAKU) {
+    throw new Error(
+      `zdjęcie jest za małe na znak wodny (${szerokosc}×${wysokosc} px, krótszy bok musi mieć co najmniej ${NAJMNIEJSZY_BOK_DO_ZNAKU} px) — wyeksportuj je w pełnym rozmiarze`
+    );
+  }
+}
+
 // --- Porównanie po czyszczeniu i pliki do wysłania ---
 
 /**
@@ -957,20 +1068,28 @@ const BLAD_POROWNANIA =
  * Pliki do wysłania do R2 dla jednego zdjęcia: czysty oryginał pod "zdjecia/…" (z niego build robi
  * miniatury) i wersja ze znakiem wodnym pod "znak/…", zrobiona z czystego pliku. Kolejność: klucz,
  * czyszczenie, porównanie z oryginałem, znak wodny — każdy błąd przerywa, zanim cokolwiek trafi do R2.
+ * Każdy błąd wychodzi z przedrostkiem `wersja "po" (nazwa pliku): `, żeby było wiadomo, który plik zawiódł
+ * (pierwotny błąd zostaje w `cause`). Jedno miejsce zamiast osobnego try/catch przy każdym wywołaniu w skrypcie.
  * @param {Buffer} oryginal zawartość pliku z images/
  * @param {string} kluczR2 klucz oryginału, np. "zdjecia/DSC_1.jpg"
- * @param {{ nalozZnak: (bufor: Buffer) => Promise<Buffer>, dekoduj: Dekoder }} zaleznosci nalozZnak —
- *   znak wodny (scripts/sync-images.mjs); dekoduj — dekoderPikseli(sharp)
+ * @param {{
+ *   nalozZnak: (bufor: Buffer) => Promise<Buffer>, dekoduj: Dekoder, wersja: 'po' | 'przed', nazwa: string
+ * }} zaleznosci nalozZnak — znak wodny (scripts/sync-images.mjs); dekoduj — dekoderPikseli(sharp);
+ *   wersja — którą wersję zdjęcia przygotowujemy; nazwa — nazwa pliku z dysku (oba do komunikatu błędu)
  * @returns {Promise<{ klucz: string, bufor: Buffer, typ: string }[]>}
  */
-export async function plikiDoWgrania(oryginal, kluczR2, { nalozZnak, dekoduj }) {
-  const kluczZeZnakiem = kluczZnak(kluczR2);
-  const czysty = wyczyscExifDoR2(oryginal, kluczR2);
-  if (!(await pikseleIObrotBezZmian(oryginal, czysty, dekoduj))) throw new Error(BLAD_POROWNANIA);
-  return [
-    { klucz: kluczR2, bufor: czysty, typ: 'image/jpeg' },
-    { klucz: kluczZeZnakiem, bufor: await nalozZnak(czysty), typ: 'image/jpeg' },
-  ];
+export async function plikiDoWgrania(oryginal, kluczR2, { nalozZnak, dekoduj, wersja, nazwa }) {
+  try {
+    const kluczZeZnakiem = kluczZnak(kluczR2);
+    const czysty = wyczyscExifDoR2(oryginal, kluczR2);
+    if (!(await pikseleIObrotBezZmian(oryginal, czysty, dekoduj))) throw new Error(BLAD_POROWNANIA);
+    return [
+      { klucz: kluczR2, bufor: czysty, typ: 'image/jpeg' },
+      { klucz: kluczZeZnakiem, bufor: await nalozZnak(czysty), typ: 'image/jpeg' },
+    ];
+  } catch (err) {
+    throw new Error(`wersja "${wersja}" (${nazwa}): ${err?.message ?? err}`, { cause: err });
+  }
 }
 
 // --- Sprawdzanie własnych plików przed podmianą (scripts/sprawdz-czyszczenie.mjs) ---
@@ -1034,6 +1153,46 @@ export async function sprawdzCzyszczenie(oryginal, nazwaPliku, { dekoduj, exifr 
   } catch (err) {
     return { problem: true, linie: [`Błąd: ${err.message}`] };
   }
+}
+
+// Sama nazwa (np. DSC_6910.jpg) to zawsze plik z images/ — wcześniej plik o tej nazwie w bieżącym folderze wygrywał
+// bez słowa, a nagłówek tego nie zdradzał. Argument z „/” albo „\” to ścieżka i znaczy dokładnie ten plik (np. kopia
+// pobrana z R2). Bez node:path, żeby tak samo działało na Windowsie, Macu i w testach.
+/**
+ * Ścieżka pliku do sprawdzenia dla argumentu z wiersza poleceń.
+ * @param {string} argument nazwa pliku albo ścieżka
+ * @param {string} folder folder ze zdjęciami (images)
+ * @returns {string} `${folder}/${argument}` dla samej nazwy, inaczej argument bez zmian
+ */
+export function sciezkaDoSprawdzenia(argument, folder) {
+  return /[/\\]/.test(argument) ? argument : `${folder}/${argument}`;
+}
+
+/**
+ * Sprawdza jeden plik z dysku: odczyt, potem sprawdzCzyszczenie(). Folder, brak pliku albo brak dostępu to linia
+ * „Błąd: …” i problem — zamiast wyjątku, który kończyłby skrypt przed sprawdzeniem reszty plików.
+ * @param {string} sciezka ścieżka pliku (z „/” albo „\”)
+ * @param {{
+ *   czytaj: (sciezka: string) => Buffer | Promise<Buffer>, dekoduj: Dekoder,
+ *   exifr: Pick<typeof import('exifr').default, 'gps' | 'parse'>
+ * }} zaleznosci czytaj — odczyt pliku (readFileSync w skrypcie); dekoduj i exifr jak w sprawdzCzyszczenie()
+ * @returns {Promise<{ linie: string[], problem: boolean }>}
+ */
+export async function sprawdzPlik(sciezka, { czytaj, dekoduj, exifr }) {
+  let bufor;
+  try {
+    bufor = await czytaj(sciezka);
+  } catch (err) {
+    const powod =
+      err?.code === 'ENOENT'
+        ? `nie ma pliku ${sciezka}`
+        : err?.code === 'EISDIR'
+          ? `${sciezka} to folder, a nie plik JPG`
+          : `nie mogę odczytać pliku ${sciezka} (${err?.code ?? err?.message ?? err})`;
+    return { problem: true, linie: [`Błąd: ${powod}`] };
+  }
+  const nazwa = sciezka.slice(Math.max(sciezka.lastIndexOf('/'), sciezka.lastIndexOf('\\')) + 1);
+  return sprawdzCzyszczenie(bufor, nazwa, { dekoduj, exifr });
 }
 
 /**
@@ -1107,8 +1266,78 @@ export function bezBom(tekst) {
   return tekst.charCodeAt(0) === 0xfeff ? tekst.slice(1) : tekst;
 }
 
+// Pola zdjęcia w galeria.json (nazwa pola → opis typu do komunikatu błędu) i pola obiektu "exif". Tych pól wczytajListe()
+// pilnuje: pole spoza listy albo wartość złego typu zatrzymuje skrypt, zanim zmieni bazę, R2 albo plik — inaczej
+// zapiszListeWBazie() zgubiłaby nieznane pole przy najbliższym eksporcie, a "false" w "wyroznione" zamieniłaby w true.
+// Nowe pole w galeria.json (np. punkt 9 Roadmapy) = dopisać je tutaj; pilnuje tego test strażnik (porównuje te listy
+// z polami, które oddaje listaZBazy()).
 /**
- * Lista zdjęć z treści galeria.json. Rzuca błąd przy uszkodzonym JSON-ie albo złym formacie.
+ * Pola zdjęcia w galeria.json i oczekiwany typ każdego (opis do komunikatu; sprawdzanie: TYPY_POL niżej).
+ * @type {Record<string, string>}
+ */
+export const POLA_GALERII = {
+  nazwaPliku: 'niepusty tekst',
+  opis: 'tekst albo null',
+  kategorie: 'lista tekstów',
+  szerokosc: 'liczba całkowita większa od 0 albo null',
+  wysokosc: 'liczba całkowita większa od 0 albo null',
+  klucz: 'tekst albo null',
+  kluczPrzed: 'tekst albo null',
+  wyroznione: 'true albo false',
+  paraSuwaka: 'true albo false',
+  exif: 'obiekt z danymi z aparatu',
+};
+
+/**
+ * Pola obiektu "exif" w galeria.json i oczekiwany typ każdego (jak w POLA_GALERII).
+ * @type {Record<string, string>}
+ */
+export const POLA_EXIF_GALERII = {
+  iso: 'liczba albo null',
+  przyslona: 'liczba albo null',
+  ogniskowa: 'liczba albo null',
+  czasNaswietlania: 'liczba albo null',
+  dataWykonania: 'tekst albo null',
+  make: 'tekst albo null',
+  model: 'tekst albo null',
+  lensModel: 'tekst albo null',
+};
+
+// Sprawdzanie typu po jego opisie z POLA_GALERII / POLA_EXIF_GALERII — opis w komunikacie i sprawdzenie są w jednym miejscu.
+const TYPY_POL = {
+  'niepusty tekst': (w) => typeof w === 'string' && w.length > 0,
+  'tekst albo null': (w) => w === null || typeof w === 'string',
+  'lista tekstów': (w) => Array.isArray(w) && w.every((element) => typeof element === 'string'),
+  'liczba albo null': (w) => w === null || (typeof w === 'number' && Number.isFinite(w)),
+  'liczba całkowita większa od 0 albo null': (w) => w === null || (Number.isInteger(w) && w > 0),
+  'true albo false': (w) => typeof w === 'boolean',
+  'obiekt z danymi z aparatu': (w) => typeof w === 'object' && w !== null && !Array.isArray(w),
+};
+
+// Pola jednego obiektu po kolei, w kolejności z pliku; pierwszy błąd przerywa. Brak pola jest dozwolony (jak dotąd).
+// Object.hasOwn zamiast `in`, żeby "toString" albo "__proto__" w pliku nie uchodziły za znane pola.
+function sprawdzPola(obiekt, opisy, nazwaZdjecia, sciezka, przedrostek = '') {
+  for (const [klucz, wartosc] of Object.entries(obiekt)) {
+    const pole = `${przedrostek}${klucz}`;
+    if (!Object.hasOwn(opisy, klucz)) {
+      throw new Error(
+        `Plik ${sciezka}: zdjęcie "${nazwaZdjecia}" ma pole "${pole}", którego ten skrypt nie zna — pewnie plik jest z nowszej wersji skryptu. ` +
+        'Zrób git pull i uruchom skrypt jeszcze raz. Nic nie zmieniono.'
+      );
+    }
+    if (!TYPY_POL[opisy[klucz]](wartosc)) {
+      throw new Error(
+        `Plik ${sciezka}: zdjęcie "${nazwaZdjecia}" ma w polu "${pole}" wartość ${JSON.stringify(wartosc)}, a powinno być: ${opisy[klucz]}. ` +
+        'Popraw plik albo przywróć jego poprzednią wersję z gita. Nic nie zmieniono.'
+      );
+    }
+  }
+}
+
+/**
+ * Lista zdjęć z treści galeria.json. Rzuca błąd przy uszkodzonym JSON-ie, złym formacie listy, polu spoza
+ * POLA_GALERII / POLA_EXIF_GALERII albo wartości złego typu (nic wtedy nie jest zmieniane). Kolejność sprawdzania:
+ * JSON, lista z obiektami z niepustym nazwaPliku, potem pola każdego zdjęcia, a po nich jego pola "exif".
  * @param {string} tekst treść pliku
  * @param {string} sciezka ścieżka pliku (do komunikatu błędu)
  * @returns {any[]}
@@ -1124,14 +1353,15 @@ export function wczytajListe(tekst, sciezka) {
       'Możliwy nierozwiązany konflikt gita. Nic nie zmieniono — napraw plik albo przywróć jego poprzednią wersję z gita.'
     );
   }
-  // "kategorie" jako zwykły tekst (np. po ręcznej poprawce) po cichu przepadłyby przy zapisie —
-  // dlatego taki plik też zatrzymuje skrypt.
-  const zlyWpis = (z) =>
-    !z || typeof z.nazwaPliku !== 'string' || !z.nazwaPliku || (z.kategorie != null && !Array.isArray(z.kategorie));
+  const zlyWpis = (z) => typeof z !== 'object' || z === null || typeof z.nazwaPliku !== 'string' || z.nazwaPliku === '';
   if (!Array.isArray(lista) || lista.some(zlyWpis)) {
     throw new Error(
-      `Plik ${sciezka} ma nieoczekiwany format (oczekiwana lista zdjęć z polem nazwaPliku, a "kategorie" jako lista). Nic nie zmieniono.`
+      `Plik ${sciezka} ma nieoczekiwany format (oczekiwana lista zdjęć, każde z niepustym polem nazwaPliku). Nic nie zmieniono.`
     );
+  }
+  for (const zdjecie of lista) {
+    sprawdzPola(zdjecie, POLA_GALERII, zdjecie.nazwaPliku, sciezka);
+    if (Object.hasOwn(zdjecie, 'exif')) sprawdzPola(zdjecie.exif, POLA_EXIF_GALERII, zdjecie.nazwaPliku, sciezka, 'exif.');
   }
   return lista;
 }

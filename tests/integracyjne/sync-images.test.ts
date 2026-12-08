@@ -8,10 +8,15 @@ import { describe, expect, test, vi } from "vitest";
 import {
 	dekoderPikseli,
 	listaZBazy,
+	ostrzezenieOdczytuExif,
 	pikseleIObrotBezZmian,
 	plikiDoWgrania,
+	POLA_EXIF_DO_BAZY,
+	POLA_EXIF_GALERII,
+	POLA_GALERII,
 	segmentyJpeg,
 	sprawdzCzyszczenie,
+	sprawdzPlik,
 	tekstGalerii,
 	wczytajListe,
 	wyczyscExifDoR2,
@@ -28,6 +33,11 @@ import {
 // zniknąć, leży napis-wartownik — po czyszczeniu żadnego nie może być w pliku. Bajty zapisane kodami.
 
 const KLUCZ = "zdjecia/DSC_1.jpg";
+// Wersja i nazwa pliku, które skrypt podaje do plikiDoWgrania() (przygotujDoWgrania w sync-images.mjs) — trafiają do komunikatu błędu.
+const WERSJA_I_NAZWA = { wersja: "po" as const, nazwa: "DSC_1.jpg" };
+// Koniec każdego komunikatu o pliku, którego nie da się wyczyścić (bladCzyszczenia w module), wpisany z ręki.
+const DOPISEK_CZYSZCZENIA =
+	" — nie wysyłam pliku, w którym mogłyby zostać dane prywatne (GPS, numer seryjny, autor). Wyeksportuj zdjęcie jeszcze raz jako JPG i spróbuj ponownie.";
 
 const WARTOWNICY = [
 	"SERIAL-AB12CD", // BodySerialNumber
@@ -647,7 +657,7 @@ describe("wyczyscExifDoR2(): uszkodzony EXIF", () => {
 		expect(wynik.linie).toEqual([expect.stringMatching(/^Błąd: nie udało się wyczyścić pliku \(uszkodzony EXIF: brak nagłówka TIFF\)/)]);
 
 		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
-		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow("uszkodzony EXIF: brak nagłówka TIFF");
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp), ...WERSJA_I_NAZWA })).rejects.toThrow("uszkodzony EXIF: brak nagłówka TIFF");
 		expect(nalozZnak).not.toHaveBeenCalled();
 	});
 
@@ -830,7 +840,7 @@ describe("wyczyscExifDoR2(): pola EXIF w zapisie z normy", () => {
 	test("Orientation LONG 6: plikiDoWgrania odrzuca bez znaku wodnego", async () => {
 		const plik = await zdjecieZPoprawionymExif((t) => ustawWpis(t, WPIS.orientation, 0x0112, 4, 1, 6));
 		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
-		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow(KOMUNIKAT_OBROTU(4, 1, 6));
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp), ...WERSJA_I_NAZWA })).rejects.toThrow(KOMUNIKAT_OBROTU(4, 1, 6));
 		expect(nalozZnak).not.toHaveBeenCalled();
 	});
 
@@ -1031,7 +1041,7 @@ describe("wyczyscExifDoR2(): profil kolorów ICC", () => {
 	test("zły profil: plikiDoWgrania odrzuca bez znaku wodnego", async () => {
 		const plik = await zCzesciami(czescIcc(1, 2, P3_1));
 		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
-		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow(`${KOMUNIKAT_ICC} (brak części 2 z 2)`);
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp), ...WERSJA_I_NAZWA })).rejects.toThrow(`${KOMUNIKAT_ICC} (brak części 2 z 2)`);
 		expect(nalozZnak).not.toHaveBeenCalled();
 	});
 });
@@ -1062,7 +1072,7 @@ describe("wyczyscExifDoR2(): znacznik DNL", () => {
 		expect(segmentyJpeg(plik)).toContain("DNL"); // segmentyJpeg dalej pokazuje DNL (np. w sprawdz-czyszczenie)
 		expect(() => wyczyscExifDoR2(plik, KLUCZ)).toThrow(`nie udało się wyczyścić pliku (${KOMUNIKAT_DNL})`);
 		const nalozZnak = vi.fn(async (_bufor: Buffer) => Buffer.from("ZNAK-WODNY"));
-		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp) })).rejects.toThrow(KOMUNIKAT_DNL);
+		await expect(plikiDoWgrania(plik, KLUCZ, { nalozZnak, dekoduj: dekoderPikseli(sharp), ...WERSJA_I_NAZWA })).rejects.toThrow(KOMUNIKAT_DNL);
 		expect(nalozZnak).not.toHaveBeenCalled();
 	});
 });
@@ -1078,7 +1088,7 @@ describe("plikiDoWgrania()", () => {
 
 	test("pod zdjecia/ idzie czysty plik, a znak wodny powstaje z czystego", async () => {
 		const nalozZnak = atrapaZnaku();
-		const pliki = await plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj });
+		const pliki = await plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj, ...WERSJA_I_NAZWA });
 		const czysty = wyczyscExifDoR2(Z_APARATU, KLUCZ);
 		expect(pliki.map((p) => [p.klucz, p.typ])).toEqual([
 			["zdjecia/DSC_1.jpg", "image/jpeg"],
@@ -1097,8 +1107,47 @@ describe("plikiDoWgrania()", () => {
 		["klucz spoza zdjecia/", "znak/DSC_1.jpg", Z_APARATU, "nieoczekiwany klucz R2"],
 	] as [string, string, Buffer, string][])("%s: błąd, zanim powstanie znak wodny", async (_, klucz, plik, komunikat) => {
 		const nalozZnak = atrapaZnaku();
-		await expect(plikiDoWgrania(plik, klucz, { nalozZnak, dekoduj })).rejects.toThrow(komunikat);
+		await expect(plikiDoWgrania(plik, klucz, { nalozZnak, dekoduj, ...WERSJA_I_NAZWA })).rejects.toThrow(komunikat);
 		expect(nalozZnak).not.toHaveBeenCalled();
+	});
+
+	// D8: błąd mówi, która wersja i który plik zawiódł. Przedrostek dostają błędy czyszczenia, porównania i znaku wodnego,
+	// a pierwotny błąd zostaje w `cause`.
+	test("PNG nazwany .jpg jako „przed”: komunikat zaczyna się od wersji i nazwy pliku, dalej dzisiejszy tekst, a cause to pierwotny błąd", async () => {
+		const nalozZnak = atrapaZnaku();
+		const blad: Error = await plikiDoWgrania(PNG, KLUCZ, { nalozZnak, dekoduj, wersja: "przed", nazwa: "wrzesień_26_PRZED_DSC7060.jpg" }).then(
+			() => {
+				throw new Error("plikiDoWgrania nie rzuciła błędu");
+			},
+			(err: Error) => err,
+		);
+		const dalej = `nie udało się wyczyścić pliku (to nie jest plik JPEG)${DOPISEK_CZYSZCZENIA}`;
+		expect(blad.message).toBe(`wersja "przed" (wrzesień_26_PRZED_DSC7060.jpg): ${dalej}`);
+		expect(blad.cause).toBeInstanceOf(Error);
+		expect((blad.cause as Error).message).toBe(dalej);
+		expect(nalozZnak).not.toHaveBeenCalled();
+	});
+
+	test("błąd znaku wodnego też dostaje przedrostek, a cause to błąd z nalozZnak", async () => {
+		const pierwotny = new Error("nie mogę wczytać logo do znaku wodnego");
+		const nalozZnak = vi.fn(async (_bufor: Buffer): Promise<Buffer> => {
+			throw pierwotny;
+		});
+		const blad: Error = await plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj, wersja: "przed", nazwa: "przed_DSC_1.jpg" }).then(
+			() => {
+				throw new Error("plikiDoWgrania nie rzuciła błędu");
+			},
+			(err: Error) => err,
+		);
+		expect(blad.message).toBe('wersja "przed" (przed_DSC_1.jpg): nie mogę wczytać logo do znaku wodnego');
+		expect(blad.cause).toBe(pierwotny);
+		expect(nalozZnak).toHaveBeenCalledTimes(1); // czyszczenie i porównanie przeszły, zawiódł dopiero znak
+	});
+
+	test("klucz spoza zdjecia/ (błąd jeszcze przed czyszczeniem) też dostaje przedrostek", async () => {
+		await expect(plikiDoWgrania(Z_APARATU, "znak/DSC_1.jpg", { nalozZnak: atrapaZnaku(), dekoduj, ...WERSJA_I_NAZWA })).rejects.toThrow(
+			/^wersja "po" \(DSC_1\.jpg\): nieoczekiwany klucz R2/,
+		);
 	});
 
 	const OBRAZ = { piksele: Buffer.from([1, 2, 3]), szerokosc: 3, wysokosc: 1, orientacja: 6 as number | undefined };
@@ -1115,7 +1164,9 @@ describe("plikiDoWgrania()", () => {
 			return poCzyszczeniu;
 		};
 		const nalozZnak = atrapaZnaku();
-		await expect(plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj: dekodujAtrapa })).rejects.toThrow(new Error(KOMUNIKAT_POROWNANIA));
+		await expect(plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj: dekodujAtrapa, ...WERSJA_I_NAZWA })).rejects.toThrow(
+			new Error(`wersja "po" (DSC_1.jpg): ${KOMUNIKAT_POROWNANIA}`),
+		);
 		expect(nalozZnak).not.toHaveBeenCalled();
 	});
 
@@ -1124,7 +1175,7 @@ describe("plikiDoWgrania()", () => {
 		const dekodujAtrapa = async (_bufor: Buffer): Promise<typeof OBRAZ> => {
 			throw new Error("Input buffer is corrupt");
 		};
-		await expect(plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj: dekodujAtrapa })).rejects.toThrow(
+		await expect(plikiDoWgrania(Z_APARATU, KLUCZ, { nalozZnak, dekoduj: dekodujAtrapa, ...WERSJA_I_NAZWA })).rejects.toThrow(
 			"nie udało się wyczyścić pliku (nie da się odczytać obrazu: Input buffer is corrupt) — nie wysyłam pliku"
 		);
 		expect(nalozZnak).not.toHaveBeenCalled();
@@ -1325,6 +1376,71 @@ describe("sprawdzCzyszczenie()", () => {
 		expect(zostaje.aux.SerialNumber, "XMP").toBe("XMP-SERIAL-777");
 		expect(zostaje.iptc.Byline, "IPTC").toBe("IPTC-AUTOR");
 		expect(Object.keys(zostaje), "bloki osobno (mergeOutput: false)").toEqual(expect.arrayContaining(["ifd0", "exif"]));
+	});
+});
+
+// --- Jeden plik z dysku w sprawdz-czyszczenie.mjs (D5) ---
+// Odczyt podaje test (czytaj), więc na dysku nic nie leży. Skrypt przekazuje tu readFileSync.
+
+describe("sprawdzPlik()", () => {
+	const zaleznosci = { dekoduj: dekoderPikseli(sharp), exifr };
+
+	// Ścieżka z „/” i z „\” (Windows): nazwa pliku do sprawdzCzyszczenie() to część za ostatnim ukośnikiem.
+	test.each(["images/DSC_1.jpg", "C:\\kopie\\DSC_1.jpg"])("odczytany plik (%s): ten sam wynik co sprawdzCzyszczenie() dla nazwy bez folderu", async (sciezka) => {
+		const czytaj = vi.fn((_sciezka: string) => Z_APARATU);
+		const wynik = await sprawdzPlik(sciezka, { czytaj, ...zaleznosci });
+		expect(czytaj).toHaveBeenCalledTimes(1);
+		expect(czytaj).toHaveBeenCalledWith(sciezka);
+		expect(wynik).toEqual(await sprawdzCzyszczenie(Z_APARATU, "DSC_1.jpg", zaleznosci));
+		expect(wynik.problem).toBe(false); // strażnik: porównujemy wynik bez błędu, a nie dwa razy „Błąd: …”
+	});
+
+	test("plik innego formatu w ścieżce z „\\”: błąd czyszczenia z nazwy za ostatnim ukośnikiem, nie z całej ścieżki", async () => {
+		const { linie, problem } = await sprawdzPlik("C:\\kopie\\DSC_2.png", { czytaj: () => Z_APARATU, ...zaleznosci });
+		expect(problem).toBe(true);
+		expect(linie).toEqual([`Błąd: nie udało się wyczyścić pliku (to nie JPG — do R2 wysyłamy tylko JPG)${DOPISEK_CZYSZCZENIA}`]);
+	});
+
+	const bladOdczytu = (code?: string, message = "nie ważne") => () => {
+		throw Object.assign(new Error(message), code ? { code } : {});
+	};
+
+	// Folder, brak pliku i brak dostępu to „Błąd: …” i problem, a nie wyjątek, który zakończyłby skrypt przed resztą plików.
+	test.each([
+		["ENOENT", "ENOENT", "Błąd: nie ma pliku images/DSC_9.jpg"],
+		["EISDIR", "EISDIR", "Błąd: images/DSC_9.jpg to folder, a nie plik JPG"],
+		["EACCES", "EACCES", "Błąd: nie mogę odczytać pliku images/DSC_9.jpg (EACCES)"],
+		["błąd bez kodu", undefined, "Błąd: nie mogę odczytać pliku images/DSC_9.jpg (dysk zniknął)"],
+	])("czytaj rzuca: %s", async (_, code, oczekiwana) => {
+		const czytaj = vi.fn(bladOdczytu(code, "dysk zniknął"));
+		const wynik = await sprawdzPlik("images/DSC_9.jpg", { czytaj, ...zaleznosci });
+		expect(wynik).toEqual({ linie: [oczekiwana], problem: true });
+		expect(czytaj).toHaveBeenCalledWith("images/DSC_9.jpg");
+	});
+});
+
+// --- Ostrzeżenie, gdy exifr nie odczyta części EXIF-u (E1) ---
+// Prawdziwy exifr z tymi samymi opcjami co pobierzExif() w sync-images.mjs ({ pick: POLA_EXIF_DO_BAZY }).
+
+describe("ostrzezenieOdczytuExif() na prawdziwym exifr", () => {
+	const SCIEZKA_ZDJECIA = "images/DSC_1.jpg";
+	const opcje = { pick: POLA_EXIF_DO_BAZY };
+
+	test("Make typu 129 (EXIF 3.0): exifr nie rzuca, tylko oddaje errors — skrypt ostrzega", async () => {
+		const plik = await zdjecieZPoprawionymExif((t) => {
+			t.write("NIKON\x00", TEKST_CANON, "latin1"); // na miejscu „Canon” (6 B)
+			ustawWpis(t, WPIS.make, 0x010f, 129, 6, TEKST_CANON);
+		});
+		const wynik = await exifr.parse(plik, opcje); // bez try/catch: sam odczyt nie może rzucić
+		expect(wynik?.errors, "strażnik (E1): exifr oddaje listę errors zamiast pól").toBeDefined();
+		const ostrzezenie = ostrzezenieOdczytuExif(wynik, SCIEZKA_ZDJECIA);
+		expect(ostrzezenie?.startsWith(`⚠️  Nie udało się odczytać części danych z aparatu (EXIF) z ${SCIEZKA_ZDJECIA}: `)).toBe(true);
+	});
+
+	test("zdjęcie z aparatu (Make typu ASCII): bez fałszywego ostrzeżenia, a pola są odczytane", async () => {
+		const wynik = await exifr.parse(Z_APARATU, opcje);
+		expect(wynik.Make, "strażnik: exifr naprawdę odczytał EXIF").toBe("NIKON CORPORATION");
+		expect(ostrzezenieOdczytuExif(wynik, SCIEZKA_ZDJECIA)).toBeNull();
 	});
 });
 
@@ -1573,11 +1689,136 @@ describe("wczytajListe()", () => {
 		);
 	});
 
+	// --- D7: pola galeria.json są sprawdzane ścisłe (E8: "false" w wyroznione dawało true, a nieznane pola znikały po cichu) ---
+	// Zdjęcie z LISTY_Z_GITA z podmienionymi polami; nazwa w komunikatach to nazwa tego zdjęcia.
+	const NAZWA = LISTA_Z_GITA[0].nazwaPliku; // "DSC_0001.jpg"
+	const wczytaj = (zdjecie: object) => wczytajListe(JSON.stringify([zdjecie]), SCIEZKA);
+	const zmienione = (zmiany: Record<string, unknown>) => ({ ...LISTA_Z_GITA[0], ...zmiany });
+	const KONIEC_NIEZNANEGO = "którego ten skrypt nie zna — pewnie plik jest z nowszej wersji skryptu. Zrób git pull i uruchom skrypt jeszcze raz. Nic nie zmieniono.";
+	const KONIEC_ZLEGO_TYPU = "Popraw plik albo przywróć jego poprzednią wersję z gita. Nic nie zmieniono.";
+
+	test("strażnik: zdjęcia użyte niżej same przechodzą", () => {
+		expect(wczytaj(LISTA_Z_GITA[0])).toEqual([LISTA_Z_GITA[0]]);
+	});
+
+	test("nieznane pole na górze zdjęcia: błąd z nazwą zdjęcia i pola, każe zrobić git pull", () => {
+		expect(() => wczytaj(zmienione({ alt: "Zegarek" }))).toThrow(
+			new Error(`Plik ${SCIEZKA}: zdjęcie "${NAZWA}" ma pole "alt", ${KONIEC_NIEZNANEGO}`),
+		);
+	});
+
+	test("nieznane pole w exif: nazwa pola z przedrostkiem exif.", () => {
+		expect(() => wczytaj(zmienione({ exif: exif({ nowePole: 1 }) }))).toThrow(
+			new Error(`Plik ${SCIEZKA}: zdjęcie "${NAZWA}" ma pole "exif.nowePole", ${KONIEC_NIEZNANEGO}`),
+		);
+	});
+
+	// Nazwy z prototypu obiektu (toString, __proto__) nie są znanymi polami: sprawdzanie przez Object.hasOwn, a nie `in`.
+	test.each(["toString", "__proto__", "constructor"])("pole „%s” w pliku to pole nieznane", (pole) => {
+		const tekst = `[{"nazwaPliku":"DSC_1.jpg","${pole}":{"a":1}}]`;
+		expect(() => wczytajListe(tekst, SCIEZKA)).toThrow(`ma pole "${pole}", ${KONIEC_NIEZNANEGO}`);
+	});
+
+	test("zły typ: jeden przypadek z pełnym komunikatem („false” w wyroznione)", () => {
+		expect(() => wczytaj(zmienione({ wyroznione: "false" }))).toThrow(
+			new Error(`Plik ${SCIEZKA}: zdjęcie "${NAZWA}" ma w polu "wyroznione" wartość "false", a powinno być: true albo false. ${KONIEC_ZLEGO_TYPU}`),
+		);
+	});
+
+	const LICZBA_CALKOWITA = "liczba całkowita większa od 0 albo null";
 	test.each([
-		["kategorie jako tekst", [{ nazwaPliku: "DSC_1.jpg", kategorie: "Zegarki" }]],
+		["paraSuwaka jako „0”", { paraSuwaka: "0" }, "paraSuwaka", '"0"', "true albo false"],
+		["wyroznione jako liczba", { wyroznione: 1 }, "wyroznione", "1", "true albo false"],
+		["szerokosc jako tekst", { szerokosc: "3000" }, "szerokosc", '"3000"', LICZBA_CALKOWITA],
+		["szerokosc równa 0", { szerokosc: 0 }, "szerokosc", "0", LICZBA_CALKOWITA],
+		["szerokosc ujemna", { szerokosc: -5 }, "szerokosc", "-5", LICZBA_CALKOWITA],
+		["szerokosc ułamkowa", { szerokosc: 12.5 }, "szerokosc", "12.5", LICZBA_CALKOWITA],
+		["wysokosc jako tekst", { wysokosc: "2000" }, "wysokosc", '"2000"', LICZBA_CALKOWITA],
+		["kategorie z liczbą", { kategorie: ["Zegarki", 5] }, "kategorie", '["Zegarki",5]', "lista tekstów"],
+		["kategorie jako tekst", { kategorie: "Zegarki" }, "kategorie", '"Zegarki"', "lista tekstów"],
+		["opis jako liczba", { opis: 5 }, "opis", "5", "tekst albo null"],
+		["klucz jako liczba", { klucz: 5 }, "klucz", "5", "tekst albo null"],
+		["kluczPrzed jako lista", { kluczPrzed: ["a"] }, "kluczPrzed", '["a"]', "tekst albo null"],
+		["exif jako lista", { exif: [] }, "exif", "[]", "obiekt z danymi z aparatu"],
+		["exif jako null", { exif: null }, "exif", "null", "obiekt z danymi z aparatu"],
+		["exif.iso jako tekst", { exif: exif({ iso: "100" }) }, "exif.iso", '"100"', "liczba albo null"],
+		["exif.przyslona jako lista", { exif: exif({ przyslona: [5.6] }) }, "exif.przyslona", "[5.6]", "liczba albo null"],
+		["exif.make jako liczba", { exif: exif({ make: 5 }) }, "exif.make", "5", "tekst albo null"],
+		["exif.dataWykonania jako liczba", { exif: exif({ dataWykonania: 1767225600000 }) }, "exif.dataWykonania", "1767225600000", "tekst albo null"],
+	])("zły typ: %s — błąd z nazwą pola i oczekiwanym typem", (_, zmiany, pole, wartosc, typ) => {
+		const blad = (() => {
+			try {
+				wczytaj(zmienione(zmiany));
+			} catch (err) {
+				return (err as Error).message;
+			}
+			return "nie rzuciło błędu";
+		})();
+		expect(blad).toContain(`zdjęcie "${NAZWA}" ma w polu "${pole}" wartość ${wartosc}, a powinno być: ${typ}. `);
+		expect(blad.startsWith(`Plik ${SCIEZKA}: `)).toBe(true);
+		expect(blad.endsWith(KONIEC_ZLEGO_TYPU)).toBe(true);
+	});
+
+	test("brak pól jest dozwolony: zdjęcie bez exif, z opis: null i tylko z nazwaPliku przechodzi", () => {
+		const bezExif = { ...LISTA_Z_GITA[0], opis: null } as Record<string, unknown>;
+		delete bezExif.exif;
+		expect(wczytaj(bezExif)).toEqual([bezExif]);
+		expect(wczytajListe(JSON.stringify([{ nazwaPliku: "DSC_1.jpg" }]), SCIEZKA)).toEqual([{ nazwaPliku: "DSC_1.jpg" }]);
+		expect(wczytajListe("[]", SCIEZKA)).toEqual([]);
+	});
+
+	test("exif z częścią pól i null w pozostałych przechodzi", () => {
+		expect(() => wczytaj(zmienione({ exif: { iso: null, make: "NIKON" } }))).not.toThrow();
+	});
+
+	const KOMUNIKAT_FORMATU = `Plik ${SCIEZKA} ma nieoczekiwany format (oczekiwana lista zdjęć, każde z niepustym polem nazwaPliku). Nic nie zmieniono.`;
+	test.each([
 		["brak nazwaPliku", [{ opis: "bez nazwy" }]],
+		["pusta nazwaPliku", [{ nazwaPliku: "" }]],
+		["nazwaPliku jako liczba", [{ nazwaPliku: 5 }]],
+		["wpis, który nie jest obiektem", ["DSC_1.jpg"]],
+		["pusty wpis (null)", [null]],
 		["obiekt zamiast listy", { nazwaPliku: "DSC_1.jpg" }],
+		["tekst zamiast listy", "DSC_1.jpg"],
 	])("nieoczekiwany format: %s", (_, dane) => {
-		expect(() => wczytajListe(JSON.stringify(dane), SCIEZKA)).toThrow("nieoczekiwany format");
+		expect(() => wczytajListe(JSON.stringify(dane), SCIEZKA)).toThrow(new Error(KOMUNIKAT_FORMATU));
+	});
+
+	// Kolejność: najpierw format całej listy, potem pola zdjęć po kolei (w kolejności z pliku), a pola exif po polach zdjęcia.
+	test("zły wpis dalej na liście wygrywa ze złym polem we wcześniejszym zdjęciu (najpierw format listy)", () => {
+		const lista = [{ nazwaPliku: "A.jpg", wyroznione: "false" }, { opis: "bez nazwy" }];
+		expect(() => wczytajListe(JSON.stringify(lista), SCIEZKA)).toThrow(new Error(KOMUNIKAT_FORMATU));
+	});
+
+	test("pierwszy błąd przerywa: bierze pierwsze zdjęcie i pierwsze pole w kolejności z pliku", () => {
+		const lista = [
+			{ nazwaPliku: "A.jpg", wyroznione: "false", alt: 1 },
+			{ nazwaPliku: "B.jpg", alt: 1 },
+		];
+		expect(() => wczytajListe(JSON.stringify(lista), SCIEZKA)).toThrow(`zdjęcie "A.jpg" ma w polu "wyroznione"`);
+		expect(() => wczytajListe(JSON.stringify([{ nazwaPliku: "A.jpg", alt: 1, wyroznione: "false" }]), SCIEZKA)).toThrow(`zdjęcie "A.jpg" ma pole "alt"`);
+		expect(() => wczytajListe(JSON.stringify(lista.slice().reverse()), SCIEZKA)).toThrow(`zdjęcie "B.jpg" ma pole "alt"`);
+	});
+
+	test("pola exif sprawdzane po polach zdjęcia: zły typ na górze wygrywa z błędem w exif, choć exif jest w pliku wcześniej", () => {
+		const tekst = '[{"nazwaPliku":"A.jpg","exif":{"iso":"100"},"wyroznione":"false"}]';
+		expect(() => wczytajListe(tekst, SCIEZKA)).toThrow(`zdjęcie "A.jpg" ma w polu "wyroznione"`);
+	});
+
+	// Strażnik: nowe pole w galeria.json (listaZBazy) bez wpisu w POLA_GALERII / POLA_EXIF_GALERII to błąd tego testu,
+	// a nie dopiero „nieznane pole” u Wiktora przy następnym uruchomieniu skryptu.
+	test("strażnik: POLA_GALERII i POLA_EXIF_GALERII to dokładnie pola, które oddaje listaZBazy() po obiegu przez bazę", () => {
+		const { db } = obieg(JSON.stringify(LISTA_Z_GITA));
+		const zdjecie = listaZBazy(db)[0];
+		expect(Object.keys(POLA_GALERII).sort()).toEqual(Object.keys(zdjecie).sort());
+		expect(Object.keys(POLA_EXIF_GALERII).sort()).toEqual(Object.keys(zdjecie.exif).sort());
+	});
+
+	// Oba pliki mają przejść przez wczytajListe() bez zmian (src/data/galeria.json tylko do odczytu).
+	test.each(["../dane/galeria.json", "../../src/data/galeria.json"])("%s przechodzi przez wczytajListe()", (sciezka) => {
+		const tekst = readFileSync(new URL(sciezka, import.meta.url), "utf8");
+		const dane = JSON.parse(tekst);
+		expect(dane.length, "strażnik: plik ma zdjęcia").toBeGreaterThan(0);
+		expect(wczytajListe(tekst, sciezka)).toEqual(dane);
 	});
 });

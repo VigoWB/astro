@@ -100,7 +100,13 @@ export function nazwyWersjiPrzed(nazwaPliku) {
 // Bez normalizacji plik skopiowany z Maca nie znalazłby pary „przed” ani wiersza w bazie, a zdjęcie poszłoby do R2
 // drugi raz pod nowym kluczem. Nazwy zapisywane w bazie i klucze R2 zostają w postaci z dysku — normalizujemy
 // tylko przy porównywaniu.
-// Do szukania pliku „przed” wielkość liter nie ma znaczenia (jak dotąd); tu NFC i małe litery.
+// Wielkość liter też nie ma znaczenia przy szukaniu pliku „przed”, pliku w folderze (plikWFolderze), nowych
+// zdjęć (nowePliki) i wiersza w bazie (wierszPoNazwie, dla --podmien i --usun): Windows i domyślnie Mac jej
+// w nazwach plików nie rozróżniają, więc ten sam plik wyeksportowany ponownie jako .JPG zamiast .jpg to dla
+// nich nadal ten sam plik. Bez tego --podmien DSC_1.JPG przy DSC_1.jpg w bazie mówiłoby „nie ma w bazie”, a
+// zwykłe sync-images „brak nowych zdjęć” — błędne koło. Wyjątek: takaSamaNazwa zostaje co do litery
+// (potwierdzenie w --usun). Klucze R2 i nazwy w bazie się przez to nie zmieniają — biorą się z bazy, a nie
+// z dysku. Tu NFC i małe litery.
 const dlaPorownania = (nazwa) => nazwa.normalize('NFC').toLowerCase();
 
 /**
@@ -132,35 +138,48 @@ export function takaSamaNazwa(a, b) {
 }
 
 /**
- * Kandydaci, których nie ma jeszcze wśród wgranych zdjęć (zapis polskich liter bez znaczenia).
+ * Kandydaci, których nie ma jeszcze wśród wgranych zdjęć (zapis polskich liter i wielkość liter bez znaczenia:
+ * DSC_1.JPG z dysku to to samo zdjęcie co DSC_1.jpg w bazie, więc nie wgrywamy go drugi raz jako nowego).
  * @param {string[]} kandydaci nazwy plików z images/ (zwykle wynik wybierzZdjecia().kandydaci)
  * @param {Set<string> | string[]} wgrane nazwy zdjęć z bazy
  * @returns {string[]} w kolejności kandydatów, w pisowni z dysku
  */
 export function nowePliki(kandydaci, wgrane) {
-  const znane = new Set([...wgrane].map((nazwa) => nazwa.normalize('NFC')));
-  return kandydaci.filter((nazwa) => !znane.has(nazwa.normalize('NFC')));
+  const znane = new Set([...wgrane].map(dlaPorownania));
+  return kandydaci.filter((nazwa) => !znane.has(dlaPorownania(nazwa)));
 }
 
 /**
- * Pierwszy wiersz z bazy o tej nazwie pliku (zapis polskich liter bez znaczenia).
+ * Wiersz z bazy o tej nazwie pliku (zapis polskich liter i wielkość liter bez znaczenia — tak samo jak w
+ * plikWFolderze). Najpierw szukamy nazwy dokładnej (poza NFC/NFD), bo w bazie mogą być dwa wiersze różniące się
+ * tylko wielkością liter (dodane, zanim wielkość liter przestała się liczyć); dopiero gdy takiego nie ma —
+ * pierwszego równego bez względu na wielkość liter.
  * @template {{ nazwa_pliku: string }} W
  * @param {W[]} wiersze wiersze z tabeli zdjecia
  * @param {string} nazwa szukana nazwa pliku
  * @returns {W | null} null, gdy nie ma takiego zdjęcia
  */
 export function wierszPoNazwie(wiersze, nazwa) {
-  return wiersze.find((wiersz) => takaSamaNazwa(wiersz.nazwa_pliku, nazwa)) ?? null;
+  const wzor = dlaPorownania(nazwa);
+  return (
+    wiersze.find((wiersz) => takaSamaNazwa(wiersz.nazwa_pliku, nazwa)) ??
+    wiersze.find((wiersz) => dlaPorownania(wiersz.nazwa_pliku) === wzor) ??
+    null
+  );
 }
 
 /**
- * Nazwa pliku w folderze (np. images/) odpowiadająca podanej nazwie (zapis polskich liter bez znaczenia).
+ * Nazwa pliku w folderze (np. images/) odpowiadająca podanej nazwie (zapis polskich liter i wielkość liter bez
+ * znaczenia — Windows i domyślnie Mac jej nie rozróżniają). Najpierw szukamy nazwy dokładnej (poza NFC/NFD),
+ * bo na Linuksie w jednym folderze mogą leżeć DSC_1.jpg i DSC_1.JPG; dopiero gdy takiej nie ma — pierwszej
+ * równej bez względu na wielkość liter.
  * @param {string} nazwa szukana nazwa pliku, np. z bazy
  * @param {string[]} pliki nazwy plików z folderu
  * @returns {string | null} nazwa w pisowni z dysku (po niej otwieramy plik) albo null, gdy pliku nie ma
  */
 export function plikWFolderze(nazwa, pliki) {
-  return pliki.find((plik) => takaSamaNazwa(plik, nazwa)) ?? null;
+  const wzor = dlaPorownania(nazwa);
+  return pliki.find((plik) => takaSamaNazwa(plik, nazwa)) ?? pliki.find((plik) => dlaPorownania(plik) === wzor) ?? null;
 }
 
 // Do R2 wysyłamy tylko JPG: tylko ten format umiemy wyczyścić bez ponownej kompresji
@@ -419,19 +438,21 @@ export function liczbaLubNull(wartosc) {
 }
 
 // Tekst za znakiem NUL odpada: exifr oddaje pole EXIF razem z nim (np. Make "NIKON\u0000…"), a z bazy
-// trafiłby do publicznego galeria.json. Z tego, co zostanie, znikają znaki sterujące i niewidoczne (kategorie
-// Unicode Cc i Cf, np. \u0007, \u200B, \uFEFF) — w nazwie aparatu nie mają czego szukać, a w galeria.json
-// byłyby niewidoczne dla człowieka. Kolejność ma znaczenie: najpierw obcięcie na NUL, żeby tekst za nim
-// nie dokleił się do reszty po usunięciu znaków. Polskie litery i zwykłe spacje zostają.
+// trafiłby do publicznego galeria.json. Z tego, co zostanie, znaki sterujące (Unicode Cc, np. tabulator,
+// koniec wiersza, dzwonek) zamieniamy na spację, żeby „Canon<tabulator>EOS” nie sklejało się w „CanonEOS”,
+// a znaki niewidoczne (Cf, np. spacja zerowej szerokości, BOM) usuwamy — w galeria.json byłyby niewidoczne dla
+// człowieka. Kolejność ma znaczenie: najpierw obcięcie na NUL (to też znak Cc — zamieniony na spację
+// przed obcięciem dokleiłby tekst za nim). Dwie spacje obok siebie zostają, HTML pokazuje je jako jedną.
+// Polskie litery i zwykłe spacje zostają.
 /**
- * Tekst do pierwszego znaku NUL, bez znaków sterujących i niewidocznych (Unicode Cc i Cf), przycięty;
- * pusty tekst i wartość, która nie jest tekstem, dają null.
+ * Tekst do pierwszego znaku NUL; znaki sterujące (Unicode Cc) zamienione na spację, niewidoczne (Cf) usunięte;
+ * przycięty. Pusty tekst i wartość, która nie jest tekstem, dają null.
  * @param {unknown} wartosc
  * @returns {string | null}
  */
 export function tekstLubNull(wartosc) {
   if (typeof wartosc !== 'string') return null;
-  return wartosc.split('\u0000')[0].replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || null;
+  return wartosc.split('\u0000')[0].replace(/\p{Cc}/gu, ' ').replace(/\p{Cf}/gu, '').trim() || null;
 }
 
 // --- Wymiary i dane z aparatu do bazy ---

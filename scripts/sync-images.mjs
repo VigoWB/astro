@@ -239,7 +239,10 @@ async function sprawdzWymiary(db, pominPlik = null) {
   const wiersze = db.prepare('SELECT id, nazwa_pliku, szerokosc, wysokosc FROM zdjecia').all();
   const uzupelnij = db.prepare('UPDATE zdjecia SET szerokosc = ?, wysokosc = ? WHERE id = ?');
   let uzupelnione = 0;
-  // Zawartość images/ raz; plik szukany po nazwie bez względu na zapis polskich liter (NFC z Windowsa, NFD z Maca).
+  // Zdjęcie, które właśnie podmieniamy (--podmien): to samo, które znajdzie podmienPlik (wierszPoNazwie — też bez
+  // względu na wielkość liter), inaczej --podmien DSC_1.JPG przy DSC_1.jpg w bazie wypisałby fałszywe ostrzeżenie.
+  const pomijany = pominPlik === null ? null : wierszPoNazwie(wiersze, pominPlik);
+  // Zawartość images/ raz; plik szukany po nazwie bez względu na zapis polskich liter (NFC z Windowsa, NFD z Maca) i wielkość liter (.JPG a .jpg).
   const pliki = existsSync(IMAGES_DIR) ? readdirSync(IMAGES_DIR) : [];
 
   for (const w of wiersze) {
@@ -267,7 +270,7 @@ async function sprawdzWymiary(db, pominPlik = null) {
       uzupelnione++;
     } else if (
       (wymiary.szerokosc !== w.szerokosc || wymiary.wysokosc !== w.wysokosc) &&
-      !(pominPlik !== null && takaSamaNazwa(w.nazwa_pliku, pominPlik)) // pominPlik bywa null (inny tryb niż --podmien)
+      w.id !== pomijany?.id // pomijany bywa null (inny tryb niż --podmien)
     ) {
       console.warn(
         `⚠️  ${w.nazwa_pliku}: plik w ${IMAGES_DIR}/ ma ${wymiary.szerokosc}×${wymiary.wysokosc}, a zdjęcie w galerii ${w.szerokosc}×${w.wysokosc}.\n` +
@@ -592,7 +595,7 @@ async function dodajNoweZdjecia(db) {
   ostrzezOPominietych(pominiete, bezOznaczenia);
   ostrzezOPlikachPrzedBezPary(zdjecia, [...kandydaci, ...wgrane]);
 
-  const doWgrania = nowePliki(kandydaci, wgrane); // zapis polskich liter (NFC/NFD) bez znaczenia
+  const doWgrania = nowePliki(kandydaci, wgrane); // zapis polskich liter (NFC/NFD) i wielkość liter bez znaczenia
   const juzWgrane = kandydaci.length - doWgrania.length;
 
   if (doWgrania.length === 0) {
@@ -843,11 +846,13 @@ async function zarzadzajWyroznieniami(db) {
 
 // --- Tryb "usuń": TRWALE kasuje zdjęcie z R2, bazy i galeria.json ---
 async function usunZdjecie(db, nazwaPliku) {
-  // Szukamy w module, a nie w SQL: nazwa wpisana z klawiatury jest zwykle NFC, a w bazie z Maca może być NFD.
+  // Szukamy w module, a nie w SQL: nazwa wpisana z klawiatury jest zwykle NFC, a w bazie z Maca może być NFD;
+  // wielkość liter bez znaczenia (jak w Eksploratorze), dokładna nazwa ma pierwszeństwo. Potwierdzenie niżej
+  // dalej co do litery: skrypt sam pokazuje nazwę z bazy do przepisania.
   const wiersz = wierszPoNazwie(db.prepare('SELECT * FROM zdjecia').all(), nazwaPliku);
 
   if (!wiersz) {
-    console.error(`❌ Nie znaleziono w bazie zdjęcia "${nazwaPliku}" (podaj samą nazwę pliku, co do litery).`);
+    console.error(`❌ Nie znaleziono w bazie zdjęcia "${nazwaPliku}" (podaj samą nazwę pliku „po”, bez folderu images/).`);
     process.exitCode = 1;
     return;
   }
@@ -899,7 +904,7 @@ async function podmienPlik(db, nazwaPliku) {
     return;
   }
 
-  // Wiersz szukamy po nazwie bez względu na zapis polskich liter (NFC/NFD); dalej bierzemy nazwę z bazy, nie z argumentu.
+  // Wiersz szukamy po nazwie bez względu na zapis polskich liter (NFC/NFD) i wielkość liter (.JPG a .jpg); dalej bierzemy nazwę z bazy, nie z argumentu.
   const wiersz = wierszPoNazwie(db.prepare('SELECT * FROM zdjecia').all(), nazwaPliku);
 
   if (!wiersz) {
@@ -908,7 +913,7 @@ async function podmienPlik(db, nazwaPliku) {
     return;
   }
 
-  // "po" leży w images/ pod nazwą z dysku (może być w innym zapisie polskich liter niż w bazie), "przed" szuka nazwaWersjiPrzed().
+  // "po" leży w images/ pod nazwą z dysku (może być w innym zapisie polskich liter albo wielkości liter, np. .JPG, niż w bazie), "przed" szuka nazwaWersjiPrzed().
   const plikiZFolderu = existsSync(IMAGES_DIR) ? readdirSync(IMAGES_DIR) : [];
   const plikPo = plikWFolderze(wiersz.nazwa_pliku, plikiZFolderu);
   const sciezkaPo = `${IMAGES_DIR}/${plikPo ?? wiersz.nazwa_pliku}`;

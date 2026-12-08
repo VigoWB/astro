@@ -100,10 +100,13 @@ export function nazwyWersjiPrzed(nazwaPliku) {
 // Bez normalizacji plik skopiowany z Maca nie znalazłby pary „przed” ani wiersza w bazie, a zdjęcie poszłoby do R2
 // drugi raz pod nowym kluczem. Nazwy zapisywane w bazie i klucze R2 zostają w postaci z dysku — normalizujemy
 // tylko przy porównywaniu.
-// Wielkość liter też nie ma znaczenia przy szukaniu pliku „przed”, pliku w folderze (plikWFolderze) i nowych
-// zdjęć (nowePliki): Windows i domyślnie Mac jej w nazwach plików nie rozróżniają, więc ten sam plik
-// wyeksportowany ponownie jako .JPG zamiast .jpg to dla nich nadal ten sam plik. Klucze R2 i nazwy w bazie
-// się przez to nie zmieniają — biorą się z bazy, a nie z dysku. Tu NFC i małe litery.
+// Wielkość liter też nie ma znaczenia przy szukaniu pliku „przed”, pliku w folderze (plikWFolderze), nowych
+// zdjęć (nowePliki) i wiersza w bazie (wierszPoNazwie, dla --podmien i --usun): Windows i domyślnie Mac jej
+// w nazwach plików nie rozróżniają, więc ten sam plik wyeksportowany ponownie jako .JPG zamiast .jpg to dla
+// nich nadal ten sam plik. Bez tego --podmien DSC_1.JPG przy DSC_1.jpg w bazie mówiłoby „nie ma w bazie”, a
+// zwykłe sync-images „brak nowych zdjęć” — błędne koło. Wyjątek: takaSamaNazwa zostaje co do litery
+// (potwierdzenie w --usun). Klucze R2 i nazwy w bazie się przez to nie zmieniają — biorą się z bazy, a nie
+// z dysku. Tu NFC i małe litery.
 const dlaPorownania = (nazwa) => nazwa.normalize('NFC').toLowerCase();
 
 /**
@@ -147,14 +150,22 @@ export function nowePliki(kandydaci, wgrane) {
 }
 
 /**
- * Pierwszy wiersz z bazy o tej nazwie pliku (zapis polskich liter bez znaczenia).
+ * Wiersz z bazy o tej nazwie pliku (zapis polskich liter i wielkość liter bez znaczenia — tak samo jak w
+ * plikWFolderze). Najpierw szukamy nazwy dokładnej (poza NFC/NFD), bo w bazie mogą być dwa wiersze różniące się
+ * tylko wielkością liter (dodane, zanim wielkość liter przestała się liczyć); dopiero gdy takiego nie ma —
+ * pierwszego równego bez względu na wielkość liter.
  * @template {{ nazwa_pliku: string }} W
  * @param {W[]} wiersze wiersze z tabeli zdjecia
  * @param {string} nazwa szukana nazwa pliku
  * @returns {W | null} null, gdy nie ma takiego zdjęcia
  */
 export function wierszPoNazwie(wiersze, nazwa) {
-  return wiersze.find((wiersz) => takaSamaNazwa(wiersz.nazwa_pliku, nazwa)) ?? null;
+  const wzor = dlaPorownania(nazwa);
+  return (
+    wiersze.find((wiersz) => takaSamaNazwa(wiersz.nazwa_pliku, nazwa)) ??
+    wiersze.find((wiersz) => dlaPorownania(wiersz.nazwa_pliku) === wzor) ??
+    null
+  );
 }
 
 /**

@@ -34,7 +34,7 @@ public/
   favicon.svg, icon-*.png, og-default.jpg   przygotowuje Claude z logo — nie edytuj ręcznie
 scripts/
   sync-images.mjs          images/ → R2 + data/galeria.db → src/data/galeria.json
-  sync-images-funkcje.mjs   czyste funkcje sync-images (nazwy par i porównywanie nazw bez względu na zapis polskich liter, klucze R2, opcje, numery, wymiary i dane z aparatu do bazy (z ostrzeżeniem przy nieczytelnym EXIF-ie), czyszczenie plików do R2 z porównaniem pikseli, rozmiar zdjęcia pod znak wodny, sprawdzanie plików dla sprawdz-czyszczenie.mjs, galeria.json ↔ baza ze sprawdzaniem pól i zapis po --podmien) — bez skutków przy imporcie, z testami Vitesta
+  sync-images-funkcje.mjs   czyste funkcje sync-images (nazwy par i porównywanie nazw bez względu na zapis polskich liter i wielkość liter, klucze R2, opcje, numery, wymiary i dane z aparatu do bazy (z ostrzeżeniem przy nieczytelnym EXIF-ie), czyszczenie plików do R2 z porównaniem pikseli, rozmiar zdjęcia pod znak wodny, sprawdzanie plików dla sprawdz-czyszczenie.mjs, galeria.json ↔ baza ze sprawdzaniem pól i zapis po --podmien) — bez skutków przy imporcie, z testami Vitesta
   sprawdz-czyszczenie.mjs   tylko odczyt: co czyszczenie zostawi w zdjęciach z images/ (uruchamia Wiktor przed --podmien; logika w sync-images-funkcje.mjs)
   build-testowy.mjs        build na danych testowych do dist-testy/ (atrapa R2, tests/dane/galeria.json) — dla npm test
   start-preview-if-needed.mjs  uruchamia podgląd builda testowego dla testów, port 4323 (Node, działa też na Windowsie)

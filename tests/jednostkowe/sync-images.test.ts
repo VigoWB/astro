@@ -690,10 +690,29 @@ describe("nazwy plików bez względu na zapis polskich liter (NFC/NFD)", () => {
 			expect(wierszPoNazwie(wiersze, "DSC_2.jpg")).toBe(wiersze[1]);
 		});
 
-		test("bez trafienia: null (także przy innej wielkości liter i przy pustej liście)", () => {
+		test("bez trafienia: null (inna nazwa i pusta lista)", () => {
 			expect(wierszPoNazwie(wiersze, "DSC_3.jpg")).toBeNull();
-			expect(wierszPoNazwie(wiersze, "dsc_2.jpg")).toBeNull();
 			expect(wierszPoNazwie([], NFC)).toBeNull();
+		});
+
+		// Ściąga każe kopiować nazwę z Eksploratora: po ponownym eksporcie jako .JPG --podmien ma znaleźć wiersz .jpg.
+		test("wielkość liter bez znaczenia: oddaje wiersz z bazy", () => {
+			expect(wierszPoNazwie(wiersze, "dsc_2.jpg")).toBe(wiersze[1]);
+			expect(wierszPoNazwie(wiersze, "DSC_2.JPG")).toBe(wiersze[1]);
+		});
+
+		test("wielkość liter razem z różnicą NFC/NFD: NFD wielkimi literami przy NFC w bazie", () => {
+			expect(wierszPoNazwie(wiersze, NFD.toUpperCase())).toBe(wiersze[0]);
+		});
+
+		// W bazie mogą być dwa wiersze różniące się tylko wielkością liter (dodane przed zmianą).
+		test("dokładna nazwa wygrywa, bez względu na kolejność wierszy; inaczej pierwszy bez względu na wielkość liter", () => {
+			const dwa = [{ id: 1, nazwa_pliku: "DSC_1.JPG" }, { id: 2, nazwa_pliku: "DSC_1.jpg" }];
+			expect(wierszPoNazwie(dwa, "DSC_1.jpg")?.id).toBe(2);
+			expect(wierszPoNazwie(dwa, "DSC_1.JPG")?.id).toBe(1);
+			expect(wierszPoNazwie(dwa, "dsc_1.jpg")?.id).toBe(1);
+			expect(wierszPoNazwie([...dwa].reverse(), "DSC_1.jpg")?.id).toBe(2);
+			expect(wierszPoNazwie([...dwa].reverse(), "DSC_1.JPG")?.id).toBe(1);
 		});
 
 		test("dwa wiersze o tej samej nazwie w różnym zapisie: pierwszy z listy", () => {
@@ -1416,7 +1435,7 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(funkcja).not.toMatch(/\bwgrane\.has\s*\(/);
 	});
 
-	test("--usun szuka zdjęcia przez wierszPoNazwie(), a potwierdzenie porównuje przez takaSamaNazwa()", () => {
+	test("--usun szuka zdjęcia przez wierszPoNazwie() (bez względu na wielkość liter), a potwierdzenie porównuje przez takaSamaNazwa() (co do litery)", () => {
 		const funkcja = cialo("usunZdjecie");
 		expect(funkcja).toMatch(/\bwierszPoNazwie\s*\(/);
 		expect(funkcja).toMatch(/\btakaSamaNazwa\s*\(\s*potwierdzenie\s*,\s*wiersz\.nazwa_pliku\s*\)/);
@@ -1433,11 +1452,12 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(funkcja).not.toMatch(/\bexistsSync\s*\(\s*sciezkaPo\s*\)/);
 	});
 
-	test("sprawdzWymiary() szuka pliku przez plikWFolderze(), a pomijanie ostrzeżenia przy --podmien porównuje przez takaSamaNazwa()", () => {
+	test("sprawdzWymiary() szuka pliku przez plikWFolderze(), a ostrzeżenie przy --podmien pomija dla wiersza, który znajdzie podmienPlik (wierszPoNazwie)", () => {
 		const funkcja = cialo("sprawdzWymiary");
 		expect(funkcja).toMatch(/\bplikWFolderze\s*\(\s*w\.nazwa_pliku\s*,/);
-		expect(funkcja).toMatch(/\btakaSamaNazwa\s*\(\s*w\.nazwa_pliku\s*,\s*pominPlik\s*\)/);
-		expect(funkcja).toMatch(/\bpominPlik\s*!==\s*null\s*&&/); // pominPlik bywa null
+		expect(funkcja).toMatch(/\bpominPlik\s*===\s*null\s*\?\s*null\s*:\s*wierszPoNazwie\s*\(\s*wiersze\s*,\s*pominPlik\s*\)/); // pominPlik bywa null
+		expect(funkcja).toMatch(/\bw\.id\s*!==\s*pomijany\?\.id\b/);
+		expect(funkcja).not.toMatch(/\btakaSamaNazwa\s*\(/);
 		expect(funkcja).not.toMatch(/w\.nazwa_pliku\s*!==\s*pominPlik/);
 		expect(funkcja).not.toMatch(/\bexistsSync\s*\(\s*sciezka\s*\)/);
 	});

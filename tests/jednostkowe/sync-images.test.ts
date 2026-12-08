@@ -10,24 +10,35 @@ import {
 	kluczeDoUsuniecia,
 	kluczZnak,
 	liczbaLubNull,
+	NAJMNIEJSZE_LOGO,
+	NAJMNIEJSZY_BOK_DO_ZNAKU,
 	nazwyWersjiPrzed,
+	nowePliki,
 	odczytajOpcje,
+	ostrzezenieOdczytuExif,
 	ostrzezenieOScaleniu,
 	parsujKategorie,
 	plikiPrzedBezPary,
+	plikWFolderze,
 	podpowiedzDoBleduR2,
 	podsumowanieSprawdzenia,
 	polaczExifPary,
 	radaPoPrzerwanejPodmianie,
 	rozbijNaNumery,
+	sciezkaDoSprawdzenia,
 	segmentyJpeg,
+	sprawdzPlik,
+	sprawdzRozmiarDoZnaku,
+	takaSamaNazwa,
 	tekstLubNull,
 	uwagiPrzedUsunieciem,
+	wierszPoNazwie,
 	wybierzPlikPrzed,
 	wybierzZdjecia,
 	wyczyscExifDoR2,
 	wymiaryZMetadanych,
 	zdjeciaTracaceWyroznienie,
+	ZNAK_SZEROKOSC,
 } from "../../scripts/sync-images-funkcje.mjs";
 
 // Czyste funkcje skryptu sync-images. Importujemy TYLKO scripts/sync-images-funkcje.mjs —
@@ -479,6 +490,225 @@ describe("podsumowanieSprawdzenia()", () => {
 	});
 });
 
+// --- D2: za małe zdjęcie na znak wodny ---
+
+describe("sprawdzRozmiarDoZnaku()", () => {
+	const KOMUNIKAT = (szerokosc: number, wysokosc: number) =>
+		`zdjęcie jest za małe na znak wodny (${szerokosc}×${wysokosc} px, krótszy bok musi mieć co najmniej 219 px) — wyeksportuj je w pełnym rozmiarze`;
+
+	// Liczba wpisana w teście, a nie policzona z modułu: ceil(48 / 0,22) = 219.
+	test("próg to 219 px, liczony z najmniejszego logo (48 px) i jego szerokości względem zdjęcia (0,22)", () => {
+		expect(NAJMNIEJSZY_BOK_DO_ZNAKU).toBe(219);
+		expect(NAJMNIEJSZE_LOGO).toBe(48);
+		expect(ZNAK_SZEROKOSC).toBe(0.22);
+		// Z danych: przy 218 px logo (22% krótszego boku) byłoby węższe niż 48 px, przy 219 px — już nie.
+		expect(218 * 0.22).toBeLessThan(48);
+		expect(219 * 0.22).toBeGreaterThanOrEqual(48);
+	});
+
+	test.each([
+		[218, 1000],
+		[1000, 218],
+		[1, 1],
+		[218, 218],
+	])("%i×%i: za małe — błąd z wymiarami i progiem", (szerokosc, wysokosc) => {
+		expect(() => sprawdzRozmiarDoZnaku(szerokosc, wysokosc)).toThrow(new Error(KOMUNIKAT(szerokosc, wysokosc)));
+	});
+
+	test.each([
+		[219, 219],
+		[219, 4000],
+		[4000, 219],
+		[6000, 4000],
+	])("%i×%i: wystarczy — nic nie rzuca", (szerokosc, wysokosc) => {
+		expect(() => sprawdzRozmiarDoZnaku(szerokosc, wysokosc)).not.toThrow();
+		expect(sprawdzRozmiarDoZnaku(szerokosc, wysokosc)).toBeUndefined();
+	});
+});
+
+// --- D5: pojedyncze pliki w sprawdz-czyszczenie ---
+
+describe("sciezkaDoSprawdzenia()", () => {
+	test("sama nazwa to zawsze plik z folderu images", () => {
+		expect(sciezkaDoSprawdzenia("DSC_1.jpg", "images")).toBe("images/DSC_1.jpg");
+		expect(sciezkaDoSprawdzenia("październik_26_EDYCJA_DSC7102.jpg", "images")).toBe("images/październik_26_EDYCJA_DSC7102.jpg");
+	});
+
+	test.each([".\\DSC_1.jpg", "C:\\Users\\x\\r2.jpg", "../a.jpg", "images/DSC_1.jpg", "/tmp/r2-DSC_1.jpg", "kopie\\DSC_1.jpg"])(
+		"ścieżka z „/” albo „\\” zostaje bez zmian: %s",
+		(argument) => {
+			expect(sciezkaDoSprawdzenia(argument, "images")).toBe(argument);
+		}
+	);
+});
+
+describe("sprawdzPlik()", () => {
+	// Pliki, których odczyt się nie udaje, nie dochodzą do dekodera ani exifr — atrapy mają to pokazać.
+	const zaleznosci = () => ({ dekoduj: vi.fn(), exifr: { gps: vi.fn(), parse: vi.fn() } });
+	const bladOdczytu = (code?: string) => () => {
+		throw Object.assign(new Error("komunikat systemu"), code ? { code } : {});
+	};
+
+	test.each([
+		["ENOENT", "Błąd: nie ma pliku images/DSC_9.jpg"],
+		["EISDIR", "Błąd: images/DSC_9.jpg to folder, a nie plik JPG"],
+		["EACCES", "Błąd: nie mogę odczytać pliku images/DSC_9.jpg (EACCES)"],
+		[undefined, "Błąd: nie mogę odczytać pliku images/DSC_9.jpg (komunikat systemu)"],
+	])("czytaj rzuca błąd z kodem %s: jedna linia „Błąd: …” i problem", async (code, linia) => {
+		const czytaj = vi.fn(bladOdczytu(code));
+		const { dekoduj, exifr } = zaleznosci();
+		const wynik = await sprawdzPlik("images/DSC_9.jpg", { czytaj, dekoduj, exifr });
+		expect(wynik).toEqual({ linie: [linia], problem: true });
+		expect(czytaj).toHaveBeenCalledTimes(1);
+		expect(czytaj).toHaveBeenCalledWith("images/DSC_9.jpg");
+		expect(dekoduj).not.toHaveBeenCalled();
+		expect(exifr.gps).not.toHaveBeenCalled();
+		expect(exifr.parse).not.toHaveBeenCalled();
+	});
+
+	test("ścieżka z „\\” w komunikacie błędu jest podana tak, jak ją wpisano", async () => {
+		const { dekoduj, exifr } = zaleznosci();
+		const wynik = await sprawdzPlik("C:\\kopie\\DSC_9.jpg", { czytaj: bladOdczytu("ENOENT"), dekoduj, exifr });
+		expect(wynik.linie).toEqual(["Błąd: nie ma pliku C:\\kopie\\DSC_9.jpg"]);
+	});
+});
+
+// --- D6: nazwy z polskimi literami zapisane na Windowsie (NFC) i na Macu (NFD) ---
+// NFD tylko jako zapis \uXXXX: dosłowny znak łączony zamieniłby się przy zapisie pliku po cichu w NFC, a test sprawdzałby sam siebie.
+
+describe("nazwy plików bez względu na zapis polskich liter (NFC/NFD)", () => {
+	const NFC = "wrzesień_26_EDYCJA_DSC7060.jpg";
+	const NFD = "wrzesien\u0301_26_EDYCJA_DSC7060.jpg";
+	const PRZED_NFC = "wrzesień_26_PRZED_DSC7060.jpg";
+	const PRZED_NFD = "wrzesien\u0301_26_PRZED_DSC7060.jpg";
+	const DRUGIE = "październik_26_EDYCJA_DSC7102.jpg";
+
+	test("strażnik: NFD to inny napis niż NFC, ale po normalizacji ten sam; NFD ma znak łączony zapisany kodem", () => {
+		expect(NFD).not.toBe(NFC);
+		expect(NFD.normalize("NFC")).toBe(NFC);
+		expect(PRZED_NFD).not.toBe(PRZED_NFC);
+		expect(PRZED_NFD.normalize("NFC")).toBe(PRZED_NFC);
+		expect(NFD.length).toBe(NFC.length + 1);
+		expect(NFD.codePointAt(NFD.indexOf("n") + 1)).toBe(0x0301);
+	});
+
+	describe("takaSamaNazwa()", () => {
+		test("NFC i NFD to ta sama nazwa, w obie strony", () => {
+			expect(takaSamaNazwa(NFC, NFD)).toBe(true);
+			expect(takaSamaNazwa(NFD, NFC)).toBe(true);
+			expect(takaSamaNazwa(NFD, NFD)).toBe(true);
+		});
+
+		test("poza zapisem polskich liter znak w znak: wielkość liter i inne nazwy się liczą", () => {
+			expect(takaSamaNazwa("DSC_1.jpg", "dsc_1.jpg")).toBe(false);
+			expect(takaSamaNazwa("DSC_1.jpg", "DSC_2.jpg")).toBe(false);
+			expect(takaSamaNazwa(NFC, DRUGIE)).toBe(false);
+			expect(takaSamaNazwa(NFC.toUpperCase(), NFD)).toBe(false);
+		});
+	});
+
+	describe("wybierzPlikPrzed()", () => {
+		test("po w NFC, przed w NFD: znajduje i zwraca nazwę w pisowni z listy (NFD)", () => {
+			const wynik = wybierzPlikPrzed(NFC, [NFD, PRZED_NFD]);
+			expect(wynik).toBe(PRZED_NFD);
+			expect(wynik).not.toBe(PRZED_NFC);
+		});
+
+		test("po w NFD, przed w NFC: znajduje i zwraca nazwę w pisowni z listy (NFC)", () => {
+			const wynik = wybierzPlikPrzed(NFD, [NFC, PRZED_NFC]);
+			expect(wynik).toBe(PRZED_NFC);
+			expect(wynik).not.toBe(PRZED_NFD);
+		});
+
+		test("wielkość liter dalej bez znaczenia, razem z różnicą NFC/NFD", () => {
+			expect(wybierzPlikPrzed(NFC, [PRZED_NFD.toUpperCase()])).toBe(PRZED_NFD.toUpperCase());
+		});
+
+		test("bez pliku: pierwsza oczekiwana nazwa w pisowni argumentu", () => {
+			expect(wybierzPlikPrzed(NFD, [])).toBe(PRZED_NFD);
+		});
+	});
+
+	describe("plikiPrzedBezPary()", () => {
+		test("po w NFC, przed w NFD: to nie jest brak pary (w obie strony)", () => {
+			expect(plikiPrzedBezPary([NFC, PRZED_NFD], [NFC])).toEqual([]);
+			expect(plikiPrzedBezPary([NFD, PRZED_NFC], [NFD])).toEqual([]);
+			expect(plikiPrzedBezPary([NFD, PRZED_NFC], [NFC])).toEqual([]);
+		});
+
+		test("prawdziwy brak pary w NFD dalej jest zgłaszany, z nazwą w zapisie z listy", () => {
+			const bezPary = "wrzesien\u0301_26_PRZED_DSC9999.jpg";
+			expect(plikiPrzedBezPary([NFC, PRZED_NFD, bezPary], [NFC])).toEqual([
+				{ plik: bezPary, pasujacePo: "wrzesien\u0301_26_EDYCJA_DSC9999.jpg" },
+			]);
+		});
+	});
+
+	describe("nowePliki()", () => {
+		test("zostawia kandydata, którego nie ma wśród wgranych, i kolejność kandydatów", () => {
+			expect(nowePliki(["C.jpg", NFC, "A.jpg", DRUGIE], new Set([NFC, "A.jpg"]))).toEqual(["C.jpg", DRUGIE]);
+			expect(nowePliki(["C.jpg", "B.jpg", "A.jpg"], new Set<string>())).toEqual(["C.jpg", "B.jpg", "A.jpg"]);
+		});
+
+		test("kandydat w NFD, wgrany w NFC (i odwrotnie): to już wgrane zdjęcie, nie nowe", () => {
+			expect(nowePliki([NFD, DRUGIE], new Set([NFC]))).toEqual([DRUGIE]);
+			expect(nowePliki([NFC, DRUGIE], new Set([NFD]))).toEqual([DRUGIE]);
+		});
+
+		test("wgrane jako lista tak samo jak jako Set; nowy kandydat zostaje w pisowni z dysku", () => {
+			expect(nowePliki([NFD, DRUGIE], [NFC])).toEqual([DRUGIE]);
+			const nowy = nowePliki([NFD], new Set([DRUGIE]));
+			expect(nowy).toEqual([NFD]);
+			expect(nowy[0]).not.toBe(NFC); // pisownia z dysku, bez normalizacji
+		});
+
+		test("wielkość liter ma znaczenie, tak jak w bazie", () => {
+			expect(nowePliki(["DSC_1.jpg"], new Set(["dsc_1.jpg"]))).toEqual(["DSC_1.jpg"]);
+		});
+	});
+
+	describe("wierszPoNazwie()", () => {
+		const wiersze = [
+			{ id: 1, nazwa_pliku: NFC },
+			{ id: 2, nazwa_pliku: "DSC_2.jpg" },
+		];
+
+		test("znajduje wiersz po nazwie w obu zapisach i oddaje wiersz z bazy", () => {
+			expect(wierszPoNazwie(wiersze, NFD)).toBe(wiersze[0]);
+			expect(wierszPoNazwie(wiersze, NFC)).toBe(wiersze[0]);
+			expect(wierszPoNazwie([{ id: 3, nazwa_pliku: NFD }], NFC)?.id).toBe(3);
+			expect(wierszPoNazwie(wiersze, "DSC_2.jpg")).toBe(wiersze[1]);
+		});
+
+		test("bez trafienia: null (także przy innej wielkości liter i przy pustej liście)", () => {
+			expect(wierszPoNazwie(wiersze, "DSC_3.jpg")).toBeNull();
+			expect(wierszPoNazwie(wiersze, "dsc_2.jpg")).toBeNull();
+			expect(wierszPoNazwie([], NFC)).toBeNull();
+		});
+
+		test("dwa wiersze o tej samej nazwie w różnym zapisie: pierwszy z listy", () => {
+			const podwojne = [{ id: 7, nazwa_pliku: NFD }, { id: 8, nazwa_pliku: NFC }];
+			expect(wierszPoNazwie(podwojne, NFC)?.id).toBe(7);
+		});
+	});
+
+	describe("plikWFolderze()", () => {
+		test("oddaje nazwę w pisowni z listy (z dysku), a nie tę, o którą pytamy", () => {
+			const wynik = plikWFolderze(NFC, ["x.jpg", NFD]);
+			expect(wynik).toBe(NFD);
+			expect(wynik).not.toBe(NFC);
+			expect(plikWFolderze(NFD, [NFC])).toBe(NFC);
+			expect(plikWFolderze("x.jpg", ["x.jpg", NFD])).toBe("x.jpg");
+		});
+
+		test("bez trafienia: null (także przy innej wielkości liter i przy pustej liście)", () => {
+			expect(plikWFolderze(NFC, [DRUGIE, "x.jpg"])).toBeNull();
+			expect(plikWFolderze("X.JPG", ["x.jpg"])).toBeNull();
+			expect(plikWFolderze(NFC, [])).toBeNull();
+		});
+	});
+});
+
 describe("plikiPrzedBezPary()", () => {
 	const zdjecia = [
 		"DSC_1.jpg",
@@ -635,6 +865,55 @@ describe("liczbaLubNull() i tekstLubNull()", () => {
 		expect(tekstLubNull("\u0000SEKRET")).toBeNull();
 		expect(tekstLubNull("  NIKON \u0000x")).toBe("NIKON");
 	});
+
+	// Znaki sterujące i niewidoczne (Unicode Cc i Cf) znikają: dzwonek \u0007, spacja zerowej szerokości \u200B, BOM \uFEFF.
+	// W teście tylko jako zapis \uXXXX (pułapka 9) — dosłowne znaki są niewidoczne i edytor mógłby je po cichu zgubić.
+	test("znaki sterujące i niewidoczne (Cc i Cf) są usuwane", () => {
+		expect(tekstLubNull("Canon\u0007 EOS\u200B R6\uFEFF")).toBe("Canon EOS R6");
+	});
+
+	test("tekst z samych znaków niewidocznych i spacji daje null", () => {
+		expect(tekstLubNull("\u200B\uFEFF ")).toBeNull();
+		expect(tekstLubNull("\u0007\u200B")).toBeNull();
+	});
+
+	test("polskie litery i zwykłe spacje zostają", () => {
+		expect(tekstLubNull("Łódź 50mm")).toBe("Łódź 50mm");
+		expect(tekstLubNull("  Zażółć gęślą jaźń  ")).toBe("Zażółć gęślą jaźń");
+	});
+
+	// Kolejność: najpierw obcięcie na NUL, potem usunięcie znaków — inaczej tekst za NUL mógłby dokleić się do reszty.
+	test("tekst za NUL nie dokleja się po usunięciu niewidocznych znaków", () => {
+		expect(tekstLubNull("NIKON\u0000SEKRET\u200B")).toBe("NIKON");
+		expect(tekstLubNull("\u200BNIKON\u0000SEKRET")).toBe("NIKON");
+		expect(tekstLubNull("\u200B\u0000SEKRET")).toBeNull();
+	});
+});
+
+describe("ostrzezenieOdczytuExif()", () => {
+	// exifr przy polu typu 129 nie rzuca, tylko oddaje { errors } i gubi pola (E1).
+	test("lista błędów z tekstem: dokładny komunikat", () => {
+		expect(ostrzezenieOdczytuExif({ errors: ["Unknown type 129"] }, "images/DSC_1.jpg")).toBe(
+			"⚠️  Nie udało się odczytać części danych z aparatu (EXIF) z images/DSC_1.jpg: Unknown type 129 — przy tym zdjęciu galeria może pokazać " +
+				"mniej danych z aparatu albo żadnych. Skrypt działa dalej; jeśli te dane są potrzebne, wklej ten komunikat do czatu z Claude."
+		);
+	});
+
+	test("element listy bywa tekstem albo Error (exifr 7.1.3): łączone średnikiem", () => {
+		const ostrzezenie = ostrzezenieOdczytuExif({ errors: ["a", new Error("b")] }, "images/DSC_1.jpg");
+		expect(ostrzezenie).toContain("images/DSC_1.jpg: a; b — ");
+	});
+
+	test.each([
+		["undefined", undefined],
+		["null", null],
+		["pusty wynik", {}],
+		["pusta lista błędów", { errors: [] }],
+		["pola z aparatu bez błędów", { Make: "Canon" }],
+		["errors, które nie jest listą", { errors: "Unknown type 129" }],
+	])("brak błędów: %s — null", (_, wynik) => {
+		expect(ostrzezenieOdczytuExif(wynik, "images/DSC_1.jpg")).toBeNull();
+	});
 });
 
 describe("wymiaryZMetadanych()", () => {
@@ -740,6 +1019,11 @@ describe("exifDoBazy()", () => {
 
 	test("pola tekstowe: tekst za znakiem NUL nie trafia do bazy", () => {
 		expect(exifDoBazy({ Make: "NIKON\u0000SEKRET" }).make).toBe("NIKON");
+	});
+
+	test("pola tekstowe: znaki niewidoczne nie trafiają do bazy", () => {
+		expect(exifDoBazy({ Model: "EOS\u200BR6" }).model).toBe("EOSR6");
+		expect(exifDoBazy({ Make: "\uFEFFCanon", LensModel: "RF50mm\u0007" })).toMatchObject({ make: "Canon", lens_model: "RF50mm" });
 	});
 
 	// Zakres: od 1990 do roku z `teraz` + 1 włącznie (zegar aparatu może iść odrobinę do przodu).
@@ -1041,6 +1325,84 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(funkcja).not.toMatch(/\bliczbaLubNull\b|\btekstLubNull\b|\bgetFullYear\b/);
 	});
 
+	// exifr przy polu w nietypowym zapisie nie rzuca, tylko oddaje { errors } — ostrzeżenie składa moduł (ostrzezenieOdczytuExif), a pola
+	// do odczytu bierze z POLA_EXIF_DO_BAZY; skrypt nie ma własnej listy pól ani własnego tekstu ostrzeżenia.
+	test("pobierzExif() ostrzega przez ostrzezenieOdczytuExif() i prosi exifr o POLA_EXIF_DO_BAZY", () => {
+		const funkcja = cialo("pobierzExif");
+		expect(funkcja).toMatch(/\bostrzezenieOdczytuExif\s*\(\s*wynik\s*,\s*sciezka\s*\)/);
+		expect(funkcja).toMatch(/\bconsole\.warn\s*\(\s*ostrzezenie\s*\)/);
+		expect(funkcja).toMatch(/\{\s*pick:\s*POLA_EXIF_DO_BAZY\s*\}/);
+		expect(funkcja).not.toMatch(/'FNumber'|"FNumber"/);
+		expect(funkcja).toMatch(/\bexif\s*=\s*wynik\s*\?\?\s*\{\}/);
+		expect(kodBezKomentarzy).not.toContain("Nie udało się odczytać części danych z aparatu");
+	});
+
+	// D2: zdjęcie za małe na znak wodny zatrzymuje czytelny komunikat z modułu, zanim sharp rzuci angielski błąd w composite().
+	test("nalozZnak() sprawdza rozmiar przez sprawdzRozmiarDoZnaku(width, height) przed logo i szerokością logo, najmniejsze logo bierze z modułu", () => {
+		const funkcja = cialo("nalozZnak");
+		const sprawdzenie = funkcja.search(/\bsprawdzRozmiarDoZnaku\s*\(\s*width\s*,\s*height\s*\)/);
+		expect(sprawdzenie, "brak wywołania sprawdzRozmiarDoZnaku(width, height) w nalozZnak()").toBeGreaterThan(-1);
+		expect(funkcja.indexOf("const [width, height]")).toBeGreaterThan(-1);
+		expect(funkcja.indexOf("const [width, height]")).toBeLessThan(sprawdzenie);
+		expect(sprawdzenie).toBeLessThan(funkcja.indexOf("LOGO_PATH"));
+		expect(sprawdzenie).toBeLessThan(funkcja.indexOf("szerokoscLogo"));
+		expect(funkcja).toMatch(/\bMath\.max\s*\(\s*NAJMNIEJSZE_LOGO\s*,/);
+		expect(funkcja).not.toContain("Math.max(48");
+		expect(kodBezKomentarzy).not.toMatch(/\bconst\s+ZNAK_SZEROKOSC\b/); // stała jest w module, test wyżej pilnuje też duplikatu definicji
+	});
+
+	// D8: `wersja` i nazwa pliku z dysku trafiają do plikiDoWgrania() i do komunikatu błędu — „po” dla pliku „po”, „przed” dla „przed”.
+	test("przygotujDoWgrania() przekazuje wersję i nazwę pliku z dysku do plikiDoWgrania()", () => {
+		expect(kodBezKomentarzy).toMatch(/async function przygotujDoWgrania\(\s*sciezkaLokalna\s*,\s*kluczR2\s*,\s*wersja\s*\)/);
+		expect(cialo("przygotujDoWgrania")).toMatch(/\{\s*nalozZnak\s*,\s*dekoduj\s*,\s*wersja\s*,\s*nazwa:\s*basename\s*\(\s*sciezkaLokalna\s*\)\s*\}/);
+	});
+
+	test.each(["dodajNoweZdjecia", "podmienPlik"])("%s(): „po” idzie jako 'po', a „przed” jako 'przed' — nigdy odwrotnie", (nazwa) => {
+		const wywolania = [...cialo(nazwa).matchAll(/\bprzygotujDoWgrania\s*\(\s*(\w+)\s*,\s*(\w+)\s*,\s*'(\w+)'\s*\)/g)].map((m) => [m[1], m[3]]);
+		expect(wywolania).toEqual([
+			["sciezkaPo", "po"],
+			["sciezkaPrzed", "przed"],
+		]);
+		expect(cialo(nazwa), "każde wywołanie przygotujDoWgrania() ma podaną wersję").not.toMatch(/\bprzygotujDoWgrania\s*\(\s*\w+\s*,\s*\w+\s*\)/);
+	});
+
+	// D6: nazwy porównuje moduł (NFC/NFD); skrypt nie szuka zdjęcia po nazwie w SQL-u ani przez `===` i nie sprawdza istnienia pliku o nazwie z bazy.
+	test("dodajNoweZdjecia() wybiera nowe pliki przez nowePliki(kandydaci, wgrane)", () => {
+		const funkcja = cialo("dodajNoweZdjecia");
+		expect(funkcja).toMatch(/\bnowePliki\s*\(\s*kandydaci\s*,\s*wgrane\s*\)/);
+		expect(funkcja).not.toMatch(/\bwgrane\.has\s*\(/);
+	});
+
+	test("--usun szuka zdjęcia przez wierszPoNazwie(), a potwierdzenie porównuje przez takaSamaNazwa()", () => {
+		const funkcja = cialo("usunZdjecie");
+		expect(funkcja).toMatch(/\bwierszPoNazwie\s*\(/);
+		expect(funkcja).toMatch(/\btakaSamaNazwa\s*\(\s*potwierdzenie\s*,\s*wiersz\.nazwa_pliku\s*\)/);
+		expect(funkcja).not.toMatch(/potwierdzenie\s*!==\s*wiersz\.nazwa_pliku/);
+	});
+
+	test("--podmien szuka zdjęcia przez wierszPoNazwie(), plik „po” w images/ przez plikWFolderze(), a klucz zapasowy bierze z wiersza", () => {
+		const funkcja = cialo("podmienPlik");
+		expect(funkcja).toMatch(/\bwierszPoNazwie\s*\(/);
+		expect(funkcja).toMatch(/\bplikWFolderze\s*\(\s*wiersz\.nazwa_pliku\s*,/);
+		expect(funkcja).toMatch(/\bnazwaWersjiPrzed\s*\(\s*wiersz\.nazwa_pliku\s*\)/);
+		expect(funkcja).toMatch(/`zdjecia\/\$\{wiersz\.nazwa_pliku\}`/);
+		expect(funkcja).not.toMatch(/`zdjecia\/\$\{nazwaPliku\}`/);
+		expect(funkcja).not.toMatch(/\bexistsSync\s*\(\s*sciezkaPo\s*\)/);
+	});
+
+	test("sprawdzWymiary() szuka pliku przez plikWFolderze(), a pomijanie ostrzeżenia przy --podmien porównuje przez takaSamaNazwa()", () => {
+		const funkcja = cialo("sprawdzWymiary");
+		expect(funkcja).toMatch(/\bplikWFolderze\s*\(\s*w\.nazwa_pliku\s*,/);
+		expect(funkcja).toMatch(/\btakaSamaNazwa\s*\(\s*w\.nazwa_pliku\s*,\s*pominPlik\s*\)/);
+		expect(funkcja).toMatch(/\bpominPlik\s*!==\s*null\s*&&/); // pominPlik bywa null
+		expect(funkcja).not.toMatch(/w\.nazwa_pliku\s*!==\s*pominPlik/);
+		expect(funkcja).not.toMatch(/\bexistsSync\s*\(\s*sciezka\s*\)/);
+	});
+
+	test("w skrypcie nie zostało wyszukiwanie zdjęcia po nazwie w SQL-u", () => {
+		expect(kodBezKomentarzy).not.toContain("WHERE nazwa_pliku = ?");
+	});
+
 	test("pobierzExifZPary() czyta „przed”, potem „po” i łączy je przez polaczExifPary(exifPrzed, exifPo)", () => {
 		const funkcja = cialo("pobierzExifZPary");
 		expect(funkcja).toMatch(/\bexifPrzed\s*=\s*sciezkaPrzed\s*\?\s*await\s+pobierzExif\s*\(\s*sciezkaPrzed\s*\)\s*:\s*null/);
@@ -1136,6 +1498,25 @@ describe("scripts/sprawdz-czyszczenie.mjs tylko czyta", () => {
 			/process\.env/,
 		];
 		for (const wzorzec of zakazane) expect(kod, String(wzorzec)).not.toMatch(wzorzec);
+	});
+
+	// D5: sama nazwa to zawsze plik z images/, a folder albo nieczytelny plik daje „Błąd: …” — oba przypadki rozstrzygają funkcje
+	// modułu (testy wyżej), skrypt ma je tylko wywołać i wypisać wynik.
+	test("ścieżki bierze z sciezkaDoSprawdzenia(), plik czyta przez sprawdzPlik() z readFileSync podanym jako czytaj", () => {
+		expect(kod).toMatch(/\bsciezkaDoSprawdzenia\s*\(\s*nazwa\s*,\s*IMAGES_DIR\s*\)/);
+		expect(kod).toMatch(/\bsprawdzPlik\s*\(\s*sciezka\s*,/);
+		expect(kod).toMatch(/\bczytaj:\s*readFileSync\b/);
+		expect(kod, "readFileSync tylko jako czytaj, bez własnego wywołania").not.toContain("readFileSync(");
+	});
+
+	test("nagłówek każdego pliku to pełna ścieżka, a brak pliku obsługuje sprawdzPlik(), nie osobny existsSync", () => {
+		expect(kod).toContain("=== ${sciezka}");
+		expect(kod).not.toMatch(/\bbasename\b/);
+		// Dawna usterka: plik o tej samej nazwie w bieżącym folderze wygrywał z images/ (existsSync(argument) ? argument : …).
+		const argumentyExistsSync = [...kod.matchAll(/\bexistsSync\s*\(([^)]*)\)/g)].map((m) => m[1].trim());
+		expect(argumentyExistsSync.length, "existsSync zostaje dla folderu images/").toBeGreaterThan(0);
+		expect(argumentyExistsSync.filter((argument) => argument !== "IMAGES_DIR"), "existsSync tylko dla folderu images/, nie dla plików").toEqual([]);
+		expect(kod).not.toMatch(/\bjoin\s*\(/); // ścieżki z „/” robi sciezkaDoSprawdzenia(), także dla plików z images/
 	});
 
 	test("importuje z modułu tylko nazwy, które moduł eksportuje", () => {

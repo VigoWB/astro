@@ -32,6 +32,7 @@
    Kontrast w komentarzach: tekst do tła, na którym stoi (WCAG AA wymaga min. 4,5:1;
    zwykły tekst trzymamy co najmniej 7:1 — na matowych i źle skalibrowanych ekranach
    oraz przy cieńszym renderowaniu czcionek na Macu 5,7:1 wyglądało blado).
+   Wyjątek: error i success (komunikaty formularza) — co najmniej 4,5:1, patrz .claude/rules/konwencje-kodu.md.
    Przy zmianie koloru: te same wartości są też w public/offline.css,
    public/manifest.webmanifest i SEO.astro (theme-color) — patrz .claude/rules/przepisy.md, „Zmiana kolorów”. */
 @theme {

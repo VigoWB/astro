@@ -1474,6 +1474,7 @@ const LISTA_Z_GITA = [
 		kluczPrzed: "zdjecia/przed_DSC_0001.jpg",
 		wyroznione: true,
 		paraSuwaka: false,
+		najlepsze: false,
 		exif: exif({
 			iso: 100,
 			przyslona: 5.6,
@@ -1495,6 +1496,7 @@ const LISTA_Z_GITA = [
 		kluczPrzed: "zdjecia/październik_26_PRZED_DSC7102.jpg",
 		wyroznione: false,
 		paraSuwaka: true,
+		najlepsze: true,
 		exif: exif({ iso: 200 }),
 	},
 	{
@@ -1507,6 +1509,7 @@ const LISTA_Z_GITA = [
 		kluczPrzed: null,
 		wyroznione: false,
 		paraSuwaka: false,
+		najlepsze: false,
 		exif: exif(),
 	},
 ];
@@ -1520,6 +1523,50 @@ describe("obieg galeria.json → baza → galeria.json", () => {
 	test("plik w formacie z gita wraca identyczny co do znaku", () => {
 		const tekst = JSON.stringify(LISTA_Z_GITA, null, 2) + "\n";
 		expect(obieg(tekst).tekst).toBe(tekst);
+	});
+
+	// Wartości wpisane w teście (osiem kombinacji trzech znaczników), a nie odczytane z testowanej funkcji:
+	// najlepsze nie może się mieszać z wyroznione ani z paraSuwaka, a true i false wracają bez zmian.
+	test("najlepsze, wyroznione i paraSuwaka: każda kombinacja wraca z bazy bez zmian", () => {
+		const kombinacje = [false, true].flatMap((wyroznione) =>
+			[false, true].flatMap((paraSuwaka) => [false, true].map((najlepsze) => ({ wyroznione, paraSuwaka, najlepsze }))),
+		);
+		expect(kombinacje).toHaveLength(8);
+		const lista = kombinacje.map((znaczniki, i) => ({
+			nazwaPliku: `DSC_${String(i + 1).padStart(4, "0")}.jpg`,
+			opis: "",
+			kategorie: [],
+			szerokosc: null,
+			wysokosc: null,
+			klucz: null,
+			kluczPrzed: null,
+			...znaczniki,
+			exif: exif(),
+		}));
+		const tekst = JSON.stringify(lista, null, 2) + "\n";
+		const { db, tekst: poObiegu } = obieg(tekst);
+		expect(poObiegu).toBe(tekst);
+		expect(listaZBazy(db).map(({ wyroznione, paraSuwaka, najlepsze }) => ({ wyroznione, paraSuwaka, najlepsze }))).toEqual(kombinacje);
+	});
+
+	// Dzisiejszy src/data/galeria.json nie ma jeszcze pola najlepsze (dostanie je przy najbliższym sync-images u Wiktora).
+	test("plik bez pola najlepsze (format dzisiejszego galeria.json) wczytuje się bez błędu, a eksport dopisuje „najlepsze”: false za paraSuwaka", () => {
+		const bezNajlepsze = LISTA_Z_GITA.map((zdjecie) => {
+			const kopia: Record<string, unknown> = { ...zdjecie };
+			delete kopia.najlepsze;
+			return kopia;
+		});
+		expect(bezNajlepsze.every((zdjecie) => !("najlepsze" in zdjecie)), "strażnik: dane wejściowe nie mają pola najlepsze").toBe(true);
+		const tekst = JSON.stringify(bezNajlepsze, null, 2) + "\n";
+
+		expect(() => wczytajListe(tekst, SCIEZKA)).not.toThrow();
+		const po = obieg(tekst).tekst;
+		// Pole `najlepsze` dopisane w miejscu, gdzie stoi w LISTA_Z_GITA (tuż za paraSuwaka), wszystkie false.
+		const oczekiwana = LISTA_Z_GITA.map((zdjecie) => ({ ...zdjecie, najlepsze: false }));
+		expect(po).toBe(JSON.stringify(oczekiwana, null, 2) + "\n");
+		expect(po.match(/"paraSuwaka": (true|false),\n    "najlepsze": false,\n    "exif"/g)).toHaveLength(LISTA_Z_GITA.length);
+		// Drugi obieg już niczego nie zmienia.
+		expect(obieg(po).tekst).toBe(po);
 	});
 
 	test("nazwa przed w bazie pochodzi z klucza", () => {
@@ -1725,9 +1772,22 @@ describe("wczytajListe()", () => {
 		);
 	});
 
+	// „najlepsze” jako tekst nie jest po cichu zamieniane na true (tak jak „false” w wyroznione): błąd z opisem typu,
+	// a baza i plik zostają bez zmian (wczytajListe() rzuca, zanim cokolwiek trafi do zapiszListeWBazie()).
+	test("zły typ: „najlepsze”: „tak” — błąd z opisem „true albo false”, nic nie zmienione", () => {
+		const { db } = obieg(JSON.stringify(LISTA_Z_GITA));
+		const tekst = JSON.stringify([zmienione({ najlepsze: "tak" })]);
+
+		expect(() => obieg(tekst, db)).toThrow(
+			new Error(`Plik ${SCIEZKA}: zdjęcie "${NAZWA}" ma w polu "najlepsze" wartość "tak", a powinno być: true albo false. ${KONIEC_ZLEGO_TYPU}`),
+		);
+		expect(listaZBazy(db)).toEqual(LISTA_Z_GITA);
+	});
+
 	const LICZBA_CALKOWITA = "liczba całkowita większa od 0 albo null";
 	test.each([
 		["paraSuwaka jako „0”", { paraSuwaka: "0" }, "paraSuwaka", '"0"', "true albo false"],
+		["najlepsze jako liczba", { najlepsze: 1 }, "najlepsze", "1", "true albo false"],
 		["wyroznione jako liczba", { wyroznione: 1 }, "wyroznione", "1", "true albo false"],
 		["szerokosc jako tekst", { szerokosc: "3000" }, "szerokosc", '"3000"', LICZBA_CALKOWITA],
 		["szerokosc równa 0", { szerokosc: 0 }, "szerokosc", "0", LICZBA_CALKOWITA],

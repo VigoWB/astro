@@ -9,6 +9,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0001.jpg",
     "wyroznione": true,
     "paraSuwaka": false,
+    "najlepsze": true,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-01T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -21,6 +22,7 @@
     "kluczPrzed": "zdjecia/październik_26_PRZED_DSC0002.jpg",
     "wyroznione": false,
     "paraSuwaka": true,
+    "najlepsze": true,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-02T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -33,6 +35,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0003.jpg",
     "wyroznione": true,
     "paraSuwaka": false,
+    "najlepsze": true,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-03T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -45,6 +48,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0004.jpg",
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-04T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -57,6 +61,7 @@
     "kluczPrzed": null,
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-05T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -69,6 +74,7 @@
     "kluczPrzed": "zdjecia/wrzesień_26_EDYCJA_przed_DSC0006.jpg",
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-06T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -81,6 +87,7 @@
     "kluczPrzed": null,
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": null, "przyslona": null, "ogniskowa": null, "czasNaswietlania": null, "dataWykonania": null, "make": null, "model": null, "lensModel": null }
   },
   {
@@ -93,6 +100,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0008.jpg",
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-08T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -105,6 +113,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0009.jpg",
     "wyroznione": true,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-09T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -117,6 +126,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0010.jpg",
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-10T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -129,6 +139,7 @@
     "kluczPrzed": null,
     "wyroznione": false,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-11T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   },
   {
@@ -141,6 +152,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0012.jpg",
     "wyroznione": true,
     "paraSuwaka": false,
+    "najlepsze": false,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-12T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   }
 ]

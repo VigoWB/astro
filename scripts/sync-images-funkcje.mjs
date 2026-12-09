@@ -56,8 +56,10 @@ export function kluczeDoUsuniecia(wiersz) {
 
 /**
  * Uwagi do wypisania przed potwierdzeniem `--usun`: czy zdjęcie jest wyróżnione na stronie głównej
- * ("Wybrane prace") albo jest parą do suwaka przed/po. Bez oznaczeń — pusta lista.
- * @param {{ wyroznione: unknown, para_suwaka: unknown }} wiersz wiersz z tabeli zdjecia (0/1)
+ * ("Wybrane prace"), jest parą do suwaka przed/po albo jest wśród najlepszych (góra strony Galeria).
+ * Bez oznaczeń — pusta lista. Gdy jest choć jedna uwaga, na końcu dochodzi rada, co zrobić po usunięciu.
+ * @param {{ wyroznione: unknown, para_suwaka: unknown, najlepsze?: unknown }} wiersz wiersz z tabeli zdjecia (0/1);
+ *   wiersz z bazy (SELECT *) zawsze ma "najlepsze", pole jest opcjonalne tylko dla wygody wywołań
  * @returns {string[]} linie do wypisania, każda osobno
  */
 export function uwagiPrzedUsunieciem(wiersz) {
@@ -67,6 +69,9 @@ export function uwagiPrzedUsunieciem(wiersz) {
   }
   if (Boolean(wiersz.para_suwaka)) {
     uwagi.push('   ⚠️  To zdjęcie jest parą do suwaka na stronie głównej — w jego miejscu pojawi się zdjęcie zastępcze.');
+  }
+  if (Boolean(wiersz.najlepsze)) {
+    uwagi.push('   ⚠️  To zdjęcie jest wśród najlepszych (góra strony Galeria) — zniknie stamtąd.');
   }
   if (uwagi.length > 0) {
     uwagi.push('   Po usunięciu wybierz inne: npm run sync-images -- --wyroznij (przed wysłaniem PR-a, żeby poszło razem).');
@@ -406,19 +411,32 @@ export function rozbijNaNumery(tekst, maks) {
   return [...new Set(fragmenty.map(Number))];
 }
 
-// Nowa lista zastępuje obecną, więc zdjęcie, którego numeru nie wpisano, traci wyróżnienie.
+// Nowa lista zastępuje obecną, więc zdjęcie, którego numeru nie wpisano, traci znacznik
+// ("wyroznione" albo "najlepsze" — obie listy w --wyroznij działają tak samo).
 /**
- * Zdjęcia, które stracą wyróżnienie po wpisaniu nowej listy numerów.
+ * Zdjęcia, które stracą podany znacznik po wpisaniu nowej listy numerów.
+ * @template {{ id: number, wyroznione?: unknown, najlepsze?: unknown }} T
+ * @param {T[]} wszystkie zdjęcia w kolejności z listy (numer = pozycja + 1)
+ * @param {number[]} numery wybrane numery (od 1)
+ * @param {'wyroznione' | 'najlepsze'} pole znacznik, którego lista dotyczy
+ * @returns {(T & { numer: number })[]} zdjęcia z tym znacznikiem spoza wybranych, z numerem na liście
+ */
+export function zdjeciaTracaceZnacznik(wszystkie, numery, pole) {
+  const noweId = new Set(numery.map((n) => wszystkie[n - 1].id));
+  return wszystkie
+    .map((w, i) => ({ ...w, numer: i + 1 }))
+    .filter((w) => w[pole] && !noweId.has(w.id));
+}
+
+/**
+ * Zdjęcia, które stracą wyróżnienie po wpisaniu nowej listy numerów (znacznik "wyroznione").
  * @template {{ id: number, wyroznione: unknown }} T
  * @param {T[]} wszystkie zdjęcia w kolejności z listy (numer = pozycja + 1)
  * @param {number[]} numery wybrane numery (od 1)
  * @returns {(T & { numer: number })[]} wyróżnione zdjęcia spoza wybranych, z numerem na liście
  */
 export function zdjeciaTracaceWyroznienie(wszystkie, numery) {
-  const noweId = new Set(numery.map((n) => wszystkie[n - 1].id));
-  return wszystkie
-    .map((w, i) => ({ ...w, numer: i + 1 }))
-    .filter((w) => w.wyroznione && !noweId.has(w.id));
+  return zdjeciaTracaceZnacznik(wszystkie, numery, 'wyroznione');
 }
 
 // --- Dane z aparatu (EXIF) ---
@@ -1258,7 +1276,8 @@ export const TABELA_ZDJEC = `
       r2_klucz TEXT,
       r2_klucz_przed TEXT,
       wyroznione INTEGER DEFAULT 0,
-      para_suwaka INTEGER DEFAULT 0
+      para_suwaka INTEGER DEFAULT 0,
+      najlepsze INTEGER DEFAULT 0
     );
 `;
 
@@ -1306,6 +1325,7 @@ export const POLA_GALERII = {
   kluczPrzed: 'tekst albo null',
   wyroznione: 'true albo false',
   paraSuwaka: 'true albo false',
+  najlepsze: 'true albo false',
   exif: 'obiekt z danymi z aparatu',
 };
 
@@ -1407,8 +1427,8 @@ export function zapiszListeWBazie(db, lista, sciezka) {
       INSERT INTO zdjecia
         (nazwa_pliku, nazwa_pliku_przed, opis, kategorie, szerokosc, wysokosc,
          iso, przyslona, ogniskowa, czas_naswietlania, data_wykonania, make, model, lens_model, r2_klucz, r2_klucz_przed,
-         wyroznione, para_suwaka)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         wyroznione, para_suwaka, najlepsze)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const z of lista) {
@@ -1431,7 +1451,8 @@ export function zapiszListeWBazie(db, lista, sciezka) {
           z.klucz ?? null,
           z.kluczPrzed ?? null,
           z.wyroznione ? 1 : 0,
-          z.paraSuwaka ? 1 : 0
+          z.paraSuwaka ? 1 : 0,
+          z.najlepsze ? 1 : 0
         );
       } catch (err) {
         throw new Error(`zdjęcie "${z.nazwaPliku}": ${err.message}`);
@@ -1506,6 +1527,7 @@ export function listaZBazy(db) {
     kluczPrzed: w.r2_klucz_przed ?? null,
     wyroznione: Boolean(w.wyroznione),
     paraSuwaka: Boolean(w.para_suwaka),
+    najlepsze: Boolean(w.najlepsze),
     exif: {
       iso: w.iso ?? null,
       przyslona: w.przyslona ?? null,

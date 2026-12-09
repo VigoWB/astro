@@ -15,6 +15,7 @@ interface ZdjecieTestowe {
 	kluczPrzed: string | null;
 	wyroznione?: boolean;
 	paraSuwaka?: boolean;
+	najlepsze?: boolean;
 	exif?: Record<string, unknown> | null;
 }
 
@@ -54,6 +55,15 @@ test.describe('Dane testowe', () => {
 		expect(
 			dane.some((zdjecie) => !zdjecie.wyroznione),
 			'co najmniej 1 zdjęcie bez `wyroznione` — inaczej test „Wybrane prace” nie odróżni wyróżnionych od pierwszych z brzegu'
+		).toBe(true);
+		// „Najlepsze” (góra strony Galeria — strona zacznie ich używać w zadaniu o kolejności galerii): jedno zdjęcie ze znacznikiem i jedno bez.
+		expect(
+			dane.some((zdjecie) => zdjecie.najlepsze),
+			'co najmniej 1 zdjęcie z `najlepsze` — inaczej test kolejności galerii nie ma czego stawiać na górze'
+		).toBe(true);
+		expect(
+			dane.some((zdjecie) => !zdjecie.najlepsze),
+			'co najmniej 1 zdjęcie bez `najlepsze` — inaczej test kolejności galerii nie odróżni najlepszych od reszty galerii'
 		).toBe(true);
 		// Podpis z danych aparatu w podglądzie (tests/galeria.spec.ts): jedno zdjęcie z pełnym EXIF-em, jedno bez żadnego.
 		expect(

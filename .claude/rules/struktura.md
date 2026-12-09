@@ -36,7 +36,7 @@ scripts/
   sync-images.mjs          images/ → R2 + data/galeria.db → src/data/galeria.json
   sync-images-funkcje.mjs   czyste funkcje sync-images (nazwy par i porównywanie nazw bez względu na zapis polskich liter i wielkość liter, klucze R2, opcje, numery, wymiary i dane z aparatu do bazy (z ostrzeżeniem przy nieczytelnym EXIF-ie), czyszczenie plików do R2 z porównaniem pikseli, rozmiar zdjęcia pod znak wodny, sprawdzanie plików dla sprawdz-czyszczenie.mjs, galeria.json ↔ baza ze sprawdzaniem pól i zapis po --podmien) — bez skutków przy imporcie, z testami Vitesta
   sprawdz-czyszczenie.mjs   tylko odczyt: co czyszczenie zostawi w zdjęciach z images/ (uruchamia Wiktor przed --podmien; logika w sync-images-funkcje.mjs)
-  build-testowy.mjs        build na danych testowych do dist-testy/ (atrapa R2, tests/dane/galeria.json) — dla npm test
+  build-testowy.mjs        build na danych testowych do dist-testy/ (atrapa R2, tests/dane/galeria.json, stała kolejność galerii przez podmianę src/lib/losowanie.ts) — dla npm test
   start-preview-if-needed.mjs  uruchamia podgląd builda testowego dla testów, port 4323 (Node, działa też na Windowsie)
 src/
   assets/moje-zdjecie.jpg  zdjęcie profilowe (o-mnie.astro i Schema.astro)
@@ -60,6 +60,8 @@ src/
     siteConfig.json        dane osoby i firmy dla Schema/SEO, lista usług do formularza (`uslugi`)
   lib/galeria.ts           wczytywanie zdjęć (adresy R2, wersje do lightboxa) — wspólne dla / i /galeria
   lib/odmiana.ts           odmiana słowa „zdjęcie” przez liczebnik (1 zdjęcie, 2 zdjęcia, 5 zdjęć)
+  lib/kolejnoscGalerii.ts  kolejność zdjęć na /galeria/: PORCJA_GALERII, tasuj() (Fisher–Yates od końca) i ulozGalerie() (najlepsze na górze, reszta wymieszana; pracuje na kopii)
+  lib/losowanie.ts         losowaLiczba() — osobny plik tylko po to, żeby build testowy podmienił go na stałą (scripts/build-testowy.mjs)
   lib/stronaGlowna.ts      wybór zdjęć na stronę główną: para do suwaka (wybierzBohatera) i „Wybrane prace” (wybierzWyroznione)
   lib/exif.ts              podpis z danych aparatu do lightboxa (formatujExif, używa Karta.astro)
   lib/zapytanie.ts         link „Zapytaj o podobny retusz” z lightboxa: adres /kontakt/?zdjecie= i tekst wpisywany do wiadomości (tylko przez .value)
@@ -74,7 +76,7 @@ tests/strony.ts            wspólna lista stron STRONY i STRONA_POZA_PAMIECIA (s
 tests/naglowki.ts          czytanie public/_headers reguła po regule (`parsujNaglowki`, `wczytajNaglowki`) — bez importów z Playwrighta, czytają je i Vitest, i Playwright (csp.spec.ts)
 tests/dane/galeria.json    dane testowe galerii (edytowane ręcznie) — z nich powstaje strona do testów
 tests/piexifjs.d.ts   typy dla piexifjs (paczka ich nie ma) — tylko dla testu EXIF-u
-tests/jednostkowe/         testy jednostkowe Vitesta (*.test.ts): ci.test.ts (`needs` etapu „Wynik” w ci.yml obejmuje wszystkie etapy), dane-galerii.test.ts (oba galeria.json mają te same pola), exif.test.ts, kategorie.test.ts, konfiguracja.test.ts (odczytajAdres z astro.config.mjs: tylko adresy http(s) z hostem), naglowki.test.ts (public/_headers: nagłówki bezpieczeństwa i CSP tylko pod regułą /*), nawigacja.test.ts, odmiana.test.ts, polozenie-testow.test.ts (pliki .test.ts i .spec.ts leżą tam, gdzie je uruchomi Vitest albo Playwright), stronaGlowna.test.ts, strony.test.ts (public/sw.js i lighthouserc.json zgodne z listą STRONY), sync-images.test.ts, zapytanie.test.ts
+tests/jednostkowe/         testy jednostkowe Vitesta (*.test.ts): ci.test.ts (`needs` etapu „Wynik” w ci.yml obejmuje wszystkie etapy), dane-galerii.test.ts (oba galeria.json mają te same pola; pole tylko w danych testowych jest dozwolone, gdy zna je skrypt — POLA_GALERII / POLA_EXIF_GALERII), exif.test.ts, kategorie.test.ts, kolejnoscGalerii.test.ts (tasuj i ulozGalerie sterowane parametrem `losuj`), konfiguracja.test.ts (odczytajAdres z astro.config.mjs: tylko adresy http(s) z hostem), naglowki.test.ts (public/_headers: nagłówki bezpieczeństwa i CSP tylko pod regułą /*), nawigacja.test.ts, odmiana.test.ts, polozenie-testow.test.ts (pliki .test.ts i .spec.ts leżą tam, gdzie je uruchomi Vitest albo Playwright), stronaGlowna.test.ts, strony.test.ts (public/sw.js i lighthouserc.json zgodne z listą STRONY), sync-images.test.ts, zapytanie.test.ts
 tests/integracyjne/        testy integracyjne Vitesta (*.test.ts): galeria.test.ts (src/lib/galeria.ts z atrapą R2), porownanie-suwak.test.ts, seo-i-schema.test.ts, service-worker.test.ts (prawdziwy public/sw.js w node:vm z atrapami caches, fetch i zdarzeń), sync-images.test.ts
 vitest.config.ts           konfiguracja Vitesta: dwa projekty, „jednostkowe” i „integracyjne”
 images/, data/galeria.db   TYLKO na moim komputerze, poza gitem

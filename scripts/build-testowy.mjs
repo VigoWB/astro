@@ -7,6 +7,8 @@
 //   pod testy: ponad 8 zdjęć, kategoria z jednym zdjęciem, zdjęcia z „przed” i bez, para do suwaka),
 // - zamiast R2 pyta mały serwer na tym komputerze (atrapa R2), który oddaje szare zdjęcia JPG
 //   w wymiarach z tego pliku — bez sieci i bez prawdziwych zdjęć,
+// - losowanie kolejności galerii (src/lib/losowanie.ts) dostaje stałą, więc /galeria/ ma zawsze tę samą
+//   kolejność: najlepsze w kolejności z pliku, potem reszta w kolejności z pliku,
 // - Formspree, Turnstile i statystyki Cloudflare dostają stałe wartości testowe — testy nie zależą
 //   od pliku .env. Skrypt statystyk trafia do HTML (jak na prawdziwej stronie), ale testy nie łączą
 //   się z Cloudflare: podstawiają atrapę skryptu i odpowiedzi (podstawAtrapeAnalityki w tests/pomocnicze.ts),
@@ -30,6 +32,7 @@ import { build } from "astro";
 const KORZEN = fileURLToPath(new URL("..", import.meta.url));
 const GALERIA_PRAWDZIWA = path.join(KORZEN, "src", "data", "galeria.json");
 const GALERIA_TESTOWA = path.join(KORZEN, "tests", "dane", "galeria.json");
+const LOSOWANIE_PRAWDZIWE = path.join(KORZEN, "src", "lib", "losowanie.ts");
 const KATALOG_WYJSCIOWY = "./dist-testy";
 // Stały port: te same adresy zdjęć przy każdym buildzie, więc Astro bierze gotowe miniatury
 // ze swojej pamięci (node_modules/.astro-testy) i kolejny build jest szybszy.
@@ -119,6 +122,29 @@ const daneTestoweZamiastGalerii = {
 	},
 };
 
+// --- Stała kolejność galerii (druga wtyczka Vite, tylko w tym buildzie) ---
+// src/pages/galeria.astro losuje kolejność zdjęć przez losowaLiczba() z src/lib/losowanie.ts. Tutaj każdy import tego pliku
+// dostaje moduł wirtualny, który zawsze zwraca 0.9999999. Tasowanie od końca (src/lib/kolejnoscGalerii.ts) liczy
+// j = Math.floor(losuj() * (i + 1)), czyli dla tej wartości zawsze j = i i nic się nie przestawia — w buildzie testowym kolejność
+// to: najlepsze w kolejności z pliku, potem reszta w kolejności z pliku. Kod strony nic o tym nie wie.
+// (Założenie, że 0.9999999 nic nie przestawia, pilnuje test jednostkowy tests/jednostkowe/kolejnoscGalerii.test.ts.)
+const MODUL_STALEJ_LOSOWOSCI = "\0losowanie-testowe";
+let podmienioneLosowanie = 0;
+const stalaKolejnoscGalerii = {
+	name: "stala-kolejnosc-galerii",
+	enforce: "pre",
+	async resolveId(zrodlo, importer, opcje) {
+		if (!zrodlo.endsWith("losowanie.ts")) return null;
+		const wynik = await this.resolve(zrodlo, importer, { ...opcje, skipSelf: true });
+		if (!wynik || path.relative(LOSOWANIE_PRAWDZIWE, wynik.id.split("?")[0]) !== "") return null;
+		podmienioneLosowanie++;
+		return MODUL_STALEJ_LOSOWOSCI;
+	},
+	load(id) {
+		return id === MODUL_STALEJ_LOSOWOSCI ? "export function losowaLiczba() { return 0.9999999; }" : null;
+	},
+};
+
 // --- Build ---
 // Zmienne z process.env mają pierwszeństwo przed plikiem .env, więc prawdziwe wartości z .env
 // do tego buildu nie trafiają.
@@ -161,7 +187,7 @@ try {
 		// Tryb produkcyjny, jak w `astro build`. To też domyślna wartość `build()` z API (sprawdzone
 		// w kodzie Astro 7.4) — wpisany jawnie dla porządku; sam nie naprawia braku CSS.
 		mode: "production",
-		vite: { plugins: [daneTestoweZamiastGalerii] },
+		vite: { plugins: [daneTestoweZamiastGalerii, stalaKolejnoscGalerii] },
 	});
 } finally {
 	// Czekamy, aż port atrapy R2 się zwolni — ponowne uruchomienie skryptu (niżej) zajmie go znowu.
@@ -174,6 +200,12 @@ try {
 // Zabezpieczenie: bez podmiany strona powstałaby z prawdziwych danych, a testy by tego nie zauważyły.
 if (podmienione === 0) {
 	console.error("BŁĄD: build nie użył tests/dane/galeria.json — import galeria.json nie został podmieniony (wtyczka w scripts/build-testowy.mjs).");
+	process.exit(1);
+}
+
+// Tak samo dla losowania: bez podmiany kolejność galerii na stronie testowej byłaby losowa, a testy zawodne.
+if (podmienioneLosowanie === 0) {
+	console.error("BŁĄD: build nie podmienił src/lib/losowanie.ts — kolejność galerii w buildzie testowym byłaby losowa (wtyczka w scripts/build-testowy.mjs).");
 	process.exit(1);
 }
 

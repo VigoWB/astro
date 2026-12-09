@@ -87,6 +87,20 @@ describe("wczytajZdjecia()", () => {
 		for (const zapytanie of zapytania) expect(zapytanie).toMatch(/^HEAD .+\?sprawdz=\d+$/);
 	});
 
+	// Pole `najlepsze` stawia zdjęcie na górze strony Galeria (src/lib/kolejnoscGalerii.ts). Prawdziwy galeria.json dostaje je dopiero
+	// przy najbliższym `sync-images -- --wyroznij`, więc do tego czasu brak pola ma dawać false, a nie undefined.
+	test("najlepsze z pliku trafia do zdjęcia, a brak pola daje false", async () => {
+		atrapaR2();
+		const { galeria } = await wczytaj([
+			zdjecie({ nazwaPliku: "DSC_1.jpg", najlepsze: true }),
+			zdjecie({ nazwaPliku: "DSC_2.jpg", klucz: "zdjecia/DSC_2.jpg", najlepsze: false }),
+			zdjecie({ nazwaPliku: "DSC_3.jpg", klucz: "zdjecia/DSC_3.jpg" }),
+		]);
+		const zdjecia = await galeria.wczytajZdjecia();
+
+		expect(zdjecia.map((z) => z.najlepsze)).toEqual([true, false, false]);
+	});
+
 	// Lightbox nie powiększa zdjęć (galeria.ts: Math.min(1, …)): oryginał mniejszy niż 1280 i 1920 px
 	// dostaje jedną wersję w swoim rozmiarze, a nie rozciągnięte kopie.
 	test.each([

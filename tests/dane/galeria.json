@@ -152,7 +152,7 @@
     "kluczPrzed": "zdjecia/przed_DSC_0012.jpg",
     "wyroznione": true,
     "paraSuwaka": false,
-    "najlepsze": false,
+    "najlepsze": true,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-12T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }
   }
 ]

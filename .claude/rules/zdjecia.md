@@ -28,7 +28,7 @@ paths:
 
 # Przepływ zdjęć — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 7 `AGENTS.md` (część o zdjęciach: schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik zdjęć: skrypty w `scripts/`, `src/lib/galeria.ts`, logikę strony głównej, podpisu EXIF i linku „Zapytaj o podobny retusz” w `src/lib/`, dane w `src/data/`, komponenty galerii i suwaka, strony `/` i `/galeria`, `astro.config.mjs`, dane testowe w `tests/dane/` albo testy zdjęć i `sync-images`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
+Dawna sekcja 7 `AGENTS.md` (część o zdjęciach: schemat, R2, czyszczenie plików, EXIF, `wyroznione`, `paraSuwaka` i `najlepsze`). Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik zdjęć: skrypty w `scripts/`, `src/lib/galeria.ts`, logikę strony głównej, podpisu EXIF i linku „Zapytaj o podobny retusz” w `src/lib/`, dane w `src/data/`, komponenty galerii i suwaka, strony `/` i `/galeria`, `astro.config.mjs`, dane testowe w `tests/dane/` albo testy zdjęć i `sync-images`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
 
 ```
 images/październik_26_EDYCJA_DSC7102.jpg (+ opcjonalnie październik_26_PRZED_DSC7102.jpg — PRZED w miejscu EDYCJA;
@@ -53,4 +53,4 @@ images/październik_26_EDYCJA_DSC7102.jpg (+ opcjonalnie październik_26_PRZED_D
 - Komponenty zawsze opierają się na `galeria.json`, nigdy na bazie SQLite.
 - `astro.config.mjs` buduje `image.remotePatterns` z `PUBLIC_R2_URL`. Przy zmianie domeny zdjęć kod się nie zmienia — tylko wartość `PUBLIC_R2_URL` w czterech miejscach po stronie Wiktora: `.env`, zmienne Cloudflare Pages, sekret GitHub Actions i sekret Dependabota (przepis „Nowa zmienna środowiskowa” w `przepisy.md`).
 - EXIF czytany jest z pliku „przed” (oryginał z aparatu), jeśli taki istnieje; pola, których tam brakuje, skrypt uzupełnia z pliku „po” (`pobierzExifZPary()`).
-- Pola `wyroznione` i `paraSuwaka` (ustawia `npm run sync-images -- --wyroznij`) sterują stroną główną: `wyroznione` — sekcja "Wybrane prace", `paraSuwaka` — jedna para do suwaka na pierwszym ekranie. Brak oznaczeń nie przerywa builda — `wybierzBohatera()` i `wybierzWyroznione()` w `src/lib/stronaGlowna.ts` dobierają zastępcze zdjęcia i logują ostrzeżenie (`elementy-strony.md`, „index.astro”).
+- Pola `wyroznione` i `paraSuwaka` (ustawia `npm run sync-images -- --wyroznij`) sterują stroną główną: `wyroznione` — sekcja "Wybrane prace", `paraSuwaka` — jedna para do suwaka na pierwszym ekranie. Brak oznaczeń nie przerywa builda — `wybierzBohatera()` i `wybierzWyroznione()` w `src/lib/stronaGlowna.ts` dobierają zastępcze zdjęcia i logują ostrzeżenie (`elementy-strony.md`, „index.astro”). Pole `najlepsze` (też z `--wyroznij`, dowolna liczba) oznacza zdjęcia na górę strony Galeria — strona zacznie go używać w zadaniu o kolejności galerii (9b).

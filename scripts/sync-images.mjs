@@ -67,6 +67,7 @@ import {
   odczytajOpcje,
   rozbijNaNumery,
   zdjeciaTracaceWyroznienie,
+  zdjeciaTracaceZnacznik,
   wymiaryZMetadanych,
   POLA_EXIF_DO_BAZY,
   ostrzezenieOdczytuExif,
@@ -753,15 +754,16 @@ async function uzupelnijOpisy(db) {
   console.log('');
 }
 
-// --- Tryb "wyróżnij": wybór zdjęć na stronę główną ---
-// Dwie niezależne rzeczy: (1) które zdjęcia pokazują się w sekcji "Wybrane prace"
+// --- Tryb "wyróżnij": wybór zdjęć na stronę główną i na górę galerii ---
+// Trzy niezależne rzeczy: (1) które zdjęcia pokazują się w sekcji "Wybrane prace"
 // (pole "wyroznione", dowolna liczba), (2) która JEDNA para trafia do suwaka
-// przed/po na pierwszym ekranie (pole "para_suwaka"). Build sam sprawdzi, czy para
+// przed/po na pierwszym ekranie (pole "para_suwaka"), (3) które zdjęcia są "najlepsze"
+// (pole "najlepsze", dowolna liczba; na górę strony Galeria). Build sam sprawdzi, czy para
 // do suwaka ma identyczne proporcje "przed" i "po" — jeśli nie, pokaże zamiast
 // niego przełącznik "Pokaż przed" (bez przerywania builda).
 async function zarzadzajWyroznieniami(db) {
   const wszystkie = db
-    .prepare('SELECT id, nazwa_pliku, nazwa_pliku_przed, opis, wyroznione, para_suwaka FROM zdjecia ORDER BY nazwa_pliku')
+    .prepare('SELECT id, nazwa_pliku, nazwa_pliku_przed, opis, wyroznione, para_suwaka, najlepsze FROM zdjecia ORDER BY nazwa_pliku')
     .all();
 
   if (wszystkie.length === 0) {
@@ -769,9 +771,13 @@ async function zarzadzajWyroznieniami(db) {
     return;
   }
 
-  console.log('🌟 Wybór zdjęć na stronę główną\n');
+  console.log('🌟 Wybór zdjęć na stronę główną i na górę galerii\n');
   wszystkie.forEach((w, i) => {
-    const znaczniki = [w.wyroznione ? 'wyróżnione' : null, w.para_suwaka ? 'suwak' : null].filter(Boolean);
+    const znaczniki = [
+      w.wyroznione ? 'wyróżnione' : null,
+      w.para_suwaka ? 'suwak' : null,
+      w.najlepsze ? 'najlepsze' : null,
+    ].filter(Boolean);
     const opis = w.opis ? ` — ${w.opis}` : '';
     const status = znaczniki.length > 0 ? `  [${znaczniki.join(', ')}]` : '';
     console.log(`   ${String(i + 1).padStart(2)}. ${w.nazwa_pliku}${opis}${status}`);
@@ -838,6 +844,46 @@ async function zarzadzajWyroznieniami(db) {
       db.prepare('UPDATE zdjecia SET para_suwaka = 0').run();
       db.prepare('UPDATE zdjecia SET para_suwaka = 1 WHERE id = ?').run(wybrane.id);
       console.log(`   ✅ Para do suwaka: ${wybrane.nazwa_pliku}.`);
+    }
+  }
+
+  const numeryNajlepszych = wszystkie.flatMap((w, i) => (w.najlepsze ? [i + 1] : []));
+  console.log('\n   Najlepsze zdjęcia stoją na górze strony Galeria: przy każdym wdrożeniu 8 losowych z nich, pod nimi reszta galerii.');
+  console.log(`   Najlepsze teraz: ${numeryNajlepszych.length > 0 ? numeryNajlepszych.join(', ') : 'żadne'}.`);
+  console.log('   Wpisz numery WSZYSTKICH najlepszych zdjęć — nowa lista zastąpi obecną.');
+  const wejscieNajlepsze = await zapytaj(
+    '   Numery (oddziel przecinkiem lub spacją; Enter = bez zmian, "brak" = wyczyść wszystkie): '
+  );
+
+  if (wejscieNajlepsze) {
+    const numery = wejscieNajlepsze.toLowerCase() === 'brak' ? [] : rozbijNaNumery(wejscieNajlepsze, wszystkie.length);
+    if (numery === null) {
+      console.warn('   Najlepsze bez zmian.');
+    } else {
+      const noweId = new Set(numery.map((n) => wszystkie[n - 1].id));
+      // Jak przy wyróżnionych: nowa lista zastępuje obecną, więc przed zdjęciem znacznika pytamy jeszcze raz.
+      const traca = zdjeciaTracaceZnacznik(wszystkie, numery, 'najlepsze');
+      let zapisac = true;
+      if (traca.length > 0) {
+        console.log('   ⚠️  Te zdjęcia stracą znacznik "najlepsze" (zejdą z góry galerii):');
+        for (const w of traca) {
+          console.log(`      ${String(w.numer).padStart(2)}. ${w.nazwa_pliku}${w.opis ? ` — ${w.opis}` : ''}`);
+        }
+        const potwierdzenie = await zapytaj('   Zdjąć z nich znacznik? (tak/nie): ');
+        zapisac = potwierdzenie.toLowerCase() === 'tak';
+      }
+
+      if (!zapisac) {
+        console.log('   Najlepsze bez zmian.');
+      } else {
+        const ustawNajlepsze = db.prepare('UPDATE zdjecia SET najlepsze = ? WHERE id = ?');
+        for (const w of wszystkie) {
+          ustawNajlepsze.run(noweId.has(w.id) ? 1 : 0, w.id);
+        }
+        await eksportujJson(db); // zapis od razu, tak samo jak przy wyróżnionych
+        const numeryPo = wszystkie.flatMap((w, i) => (noweId.has(w.id) ? [i + 1] : []));
+        console.log(`   ✅ Najlepszych zdjęć: ${noweId.size}${noweId.size > 0 ? ` (numery: ${numeryPo.join(', ')})` : ''}.`);
+      }
     }
   }
 

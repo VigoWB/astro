@@ -38,6 +38,7 @@ import {
 	wyczyscExifDoR2,
 	wymiaryZMetadanych,
 	zdjeciaTracaceWyroznienie,
+	zdjeciaTracaceZnacznik,
 	ZNAK_SZEROKOSC,
 } from "../../scripts/sync-images-funkcje.mjs";
 
@@ -888,6 +889,79 @@ describe("zdjeciaTracaceWyroznienie()", () => {
 	test("część numerów: traci reszta", () => {
 		expect(tracace([2, 4])).toEqual([{ nazwa: "A.jpg", numer: 1 }]);
 	});
+
+	// Wrapper patrzy tylko na „wyroznione” — zdjęcie „najlepsze” bez wyróżnienia nie ma czego tracić.
+	test("znacznik „najlepsze” nie wpływa na wynik", () => {
+		const zNajlepszymi = [
+			{ id: 1, nazwa_pliku: "A.jpg", wyroznione: 0, najlepsze: 1 },
+			{ id: 2, nazwa_pliku: "B.jpg", wyroznione: 1, najlepsze: 0 },
+		];
+		expect(zdjeciaTracaceWyroznienie(zNajlepszymi, [1]).map((w) => w.nazwa_pliku)).toEqual(["B.jpg"]);
+	});
+});
+
+describe("zdjeciaTracaceZnacznik()", () => {
+	// „wyroznione” i „najlepsze” ustawione tak, żeby żadna lista nie była odbiciem drugiej:
+	// pomylenie pola dałoby inny wynik niż oczekiwany.
+	const wszystkie = [
+		{ id: 1, nazwa_pliku: "A.jpg", wyroznione: 1, najlepsze: 0 },
+		{ id: 2, nazwa_pliku: "B.jpg", wyroznione: 0, najlepsze: 1 },
+		{ id: 3, nazwa_pliku: "C.jpg", wyroznione: 0, najlepsze: 0 },
+		{ id: 4, nazwa_pliku: "D.jpg", wyroznione: 1, najlepsze: 1 },
+		{ id: 5, nazwa_pliku: "E.jpg", wyroznione: 0, najlepsze: 1 },
+	];
+	const tracace = (numery: number[], pole: "wyroznione" | "najlepsze") =>
+		zdjeciaTracaceZnacznik(wszystkie, numery, pole).map((w) => ({ nazwa: w.nazwa_pliku, numer: w.numer }));
+
+	test("najlepsze: sam numer zdjęcia bez znacznika zdejmuje znacznik ze wszystkich najlepszych", () => {
+		expect(tracace([3], "najlepsze")).toEqual([
+			{ nazwa: "B.jpg", numer: 2 },
+			{ nazwa: "D.jpg", numer: 4 },
+			{ nazwa: "E.jpg", numer: 5 },
+		]);
+	});
+
+	test("najlepsze: część numerów — traci tylko najlepsze spoza wybranych", () => {
+		expect(tracace([2, 4], "najlepsze")).toEqual([{ nazwa: "E.jpg", numer: 5 }]);
+	});
+
+	test("najlepsze: wpisane wszystkie najlepsze (i dodatkowe zdjęcie) — nikt nie traci", () => {
+		expect(tracace([2, 3, 4, 5], "najlepsze")).toEqual([]);
+	});
+
+	test("najlepsze: brak (pusta lista) — tracą wszystkie najlepsze", () => {
+		expect(tracace([], "najlepsze")).toEqual([
+			{ nazwa: "B.jpg", numer: 2 },
+			{ nazwa: "D.jpg", numer: 4 },
+			{ nazwa: "E.jpg", numer: 5 },
+		]);
+	});
+
+	test("najlepsze: lista bez najlepszych — nie ma czego zdejmować", () => {
+		const bezNajlepszych = [
+			{ id: 1, nazwa_pliku: "A.jpg", wyroznione: 1, najlepsze: 0 },
+			{ id: 2, nazwa_pliku: "B.jpg", wyroznione: 1, najlepsze: 0 },
+		];
+		expect(zdjeciaTracaceZnacznik(bezNajlepszych, [], "najlepsze")).toEqual([]);
+	});
+
+	test("najlepsze: wiersz bez pola „najlepsze” nie traci niczego (jak 0)", () => {
+		expect(zdjeciaTracaceZnacznik([{ id: 1, nazwa_pliku: "A.jpg", wyroznione: 1 }], [], "najlepsze")).toEqual([]);
+	});
+
+	test("wyroznione: to samo co zdjeciaTracaceWyroznienie(), niezależnie od „najlepsze”", () => {
+		expect(tracace([3], "wyroznione")).toEqual([
+			{ nazwa: "A.jpg", numer: 1 },
+			{ nazwa: "D.jpg", numer: 4 },
+		]);
+		expect(zdjeciaTracaceWyroznienie(wszystkie, [3]).map((w) => w.nazwa_pliku)).toEqual(["A.jpg", "D.jpg"]);
+	});
+
+	test("oddaje pełne wiersze z numerem na liście (pozycja + 1)", () => {
+		expect(zdjeciaTracaceZnacznik(wszystkie, [1, 2, 3, 4], "najlepsze")).toEqual([
+			{ id: 5, nazwa_pliku: "E.jpg", wyroznione: 0, najlepsze: 1, numer: 5 },
+		]);
+	});
 });
 
 describe("liczbaLubNull() i tekstLubNull()", () => {
@@ -1204,10 +1278,24 @@ describe("parsujKategorie() i bezBom()", () => {
 describe("uwagiPrzedUsunieciem()", () => {
 	const wyroznione = '   ⚠️  To zdjęcie jest w "Wybranych pracach" na stronie głównej — zniknie stamtąd.';
 	const suwak = "   ⚠️  To zdjęcie jest parą do suwaka na stronie głównej — w jego miejscu pojawi się zdjęcie zastępcze.";
+	const najlepsze = "   ⚠️  To zdjęcie jest wśród najlepszych (góra strony Galeria) — zniknie stamtąd.";
 	const rada = "   Po usunięciu wybierz inne: npm run sync-images -- --wyroznij (przed wysłaniem PR-a, żeby poszło razem).";
 
 	test("bez oznaczeń: brak uwag", () => {
 		expect(uwagiPrzedUsunieciem({ wyroznione: 0, para_suwaka: 0 })).toEqual([]);
+		expect(uwagiPrzedUsunieciem({ wyroznione: 0, para_suwaka: 0, najlepsze: 0 })).toEqual([]);
+	});
+
+	test("samo najlepsze: ostrzeżenie i rada (rada także wtedy, gdy to jedyna uwaga)", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 0, para_suwaka: 0, najlepsze: 1 })).toEqual([najlepsze, rada]);
+	});
+
+	test("wyróżnione, para do suwaka i najlepsze: trzy ostrzeżenia w tej kolejności i jedna rada na końcu", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 1, para_suwaka: 1, najlepsze: 1 })).toEqual([wyroznione, suwak, najlepsze, rada]);
+	});
+
+	test("wyróżnione i najlepsze: ostrzeżenie o najlepszych stoi za ostrzeżeniem o wyróżnieniu", () => {
+		expect(uwagiPrzedUsunieciem({ wyroznione: 1, para_suwaka: 0, najlepsze: 1 })).toEqual([wyroznione, najlepsze, rada]);
 	});
 
 	test("samo wyróżnienie: ostrzeżenie i rada", () => {
@@ -1365,6 +1453,16 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(usuwanie).toMatch(/\bkluczeDoUsuniecia\s*\(/);
 		expect(usuwanie).toMatch(/\buwagiPrzedUsunieciem\s*\(/);
 		expect(usuwanie).not.toMatch(/\bkluczZnak\s*\(/);
+	});
+
+	// --wyroznij ma dwie listy zdejmujące znacznik z pozostałych: wyróżnione i najlepsze. Decyzję, kto go traci, podejmuje
+	// moduł (testy wyżej) — skrypt ma dla każdej listy zawołać funkcję z właściwym znacznikiem, a nie jedną dla obu.
+	test("--wyroznij: wyróżnione przez zdjeciaTracaceWyroznienie(), najlepsze przez zdjeciaTracaceZnacznik(…, 'najlepsze')", () => {
+		const wyroznij = cialo("zarzadzajWyroznieniami");
+		expect(wyroznij).toMatch(/\bzdjeciaTracaceWyroznienie\s*\(/);
+		expect(wyroznij).toMatch(/\bzdjeciaTracaceZnacznik\s*\([^)]*,\s*'najlepsze'\s*\)/);
+		expect(wyroznij).not.toMatch(/\bzdjeciaTracaceZnacznik\s*\([^)]*'wyroznione'/);
+		expect(wyroznij).toMatch(/\bnajlepsze\b[^;\n]*FROM zdjecia/);
 	});
 
 	test("na końcu pracy skrypt ostrzega przez ostrzezenieOScaleniu() z informacją, czy galeria.json się zmienił", () => {

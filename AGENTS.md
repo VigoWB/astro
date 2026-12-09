@@ -32,7 +32,7 @@ Zasady:
 | Plik | Kiedy się wczytuje | Co zawiera |
 |---|---|---|
 | `konwencje-kodu.md` | pliki w `src/` | sekcja 8: TypeScript, komponenty i importy, style i kolory, zaokrąglenia, dostępność, obrazy |
-| `zdjecia.md` | `scripts/`, `src/lib/galeria.ts`, `src/data/`, komponenty galerii, suwaka i `ui/`, `index.astro`, `galeria.astro`, `astro.config.mjs`, `tests/dane/`, testy zdjęć i `sync-images` | sekcja 7: przepływ zdjęć, R2, EXIF, `wyroznione`, `paraSuwaka` |
+| `zdjecia.md` | `scripts/`, `src/lib/galeria.ts`, `src/data/`, komponenty galerii, suwaka i `ui/`, `index.astro`, `galeria.astro`, `astro.config.mjs`, `tests/dane/`, testy zdjęć i `sync-images` | sekcja 7: przepływ zdjęć, R2, EXIF, `wyroznione`, `paraSuwaka`, `najlepsze` |
 | `testy.md` | `tests/`, `scripts/build-testowy.mjs`, konfiguracje Playwrighta i Vitesta, `.github/workflows/`, `src/lib/`, `src/data/` | sekcja 7: dane testowe, poziomy testów |
 | `elementy-strony.md` | `src/`, `public/` | sekcja 9: nagłówek, galeria, strona główna, suwak, formularz, Schema, SEO |
 | `przepisy.md` | `src/`, `public/`, `astro.config.mjs`, `lighthouserc.json`, `tests/strony.ts`, testy `*.spec.ts`, `.env.example`, `.github/workflows/` | sekcja 10: podstrony, zmienna środowiskowa, kolory, czcionka, pole formularza, Schema, treści powtórzone (bez „Nowe zdjęcie w galerii”) |
@@ -158,7 +158,7 @@ Plik `.env` z prawdziwymi wartościami jest tylko u Wiktora (sekcja 2, punkt 7).
 - `npm run test:e2e`: build na danych testowych do `dist-testy/` (`npm run build:testy`), potem testy Playwright (Chrome desktop i mobile, testy dostępności axe). Testy nigdy nie widzą prawdziwych zdjęć — sekcja 7, „Dane testowe”
 - `npm run sync-images`: dodaje nowe zdjęcia z `images/`, tylko JPG (uruchamiam ja, nie Ty)
 - `npm run sync-images -- --uzupelnij`: dopytuje o brakujące opisy i kategorie
-- `npm run sync-images -- --wyroznij`: wybór zdjęć na stronę główną — które pokazują się w sekcji "Wybrane prace" i która jedna para trafia do suwaka przed/po
+- `npm run sync-images -- --wyroznij`: wybór zdjęć na stronę główną — które pokazują się w sekcji "Wybrane prace" i która jedna para trafia do suwaka przed/po; do tego które zdjęcia są najlepsze (`najlepsze` — góra strony Galeria)
 - `npm run sync-images -- --podmien <plik>`: ponownie wgrywa zdjęcie, które już jest w galerii (nowa wersja „po” albo „przed”) — uruchamiam ja
 - `npm run sync-images -- --usun <plik>`: TRWALE usuwa zdjęcie z R2, z bazy i z `galeria.json` — uruchamiam ja
 - `node scripts/sprawdz-czyszczenie.mjs`: tylko odczyt — pokazuje, co czyszczenie zostawi w zdjęciach z `images/` (wszystkie JPG albo plik podany na końcu), zanim trafią do R2; bez R2, `.env` i zapisu plików, kod wyjścia 1 przy problemach (uruchamiam ja przed `--podmien`, nie Ty)
@@ -173,7 +173,7 @@ Drzewo plików projektu z opisem każdego pliku jest w `.claude/rules/struktura.
 
 ## 7. Przepływ zdjęć
 
-Przepływ zdjęć (schemat, R2, czyszczenie plików, EXIF, `wyroznione` i `paraSuwaka`) jest w `.claude/rules/zdjecia.md`, a „Dane testowe” i „Poziomy testów” — w `.claude/rules/testy.md`. Claude Code wczytuje je przy pracy na pasujących plikach (tabelka w sekcji 1).
+Przepływ zdjęć (schemat, R2, czyszczenie plików, EXIF, `wyroznione`, `paraSuwaka` i `najlepsze`) jest w `.claude/rules/zdjecia.md`, a „Dane testowe” i „Poziomy testów” — w `.claude/rules/testy.md`. Claude Code wczytuje je przy pracy na pasujących plikach (tabelka w sekcji 1).
 
 ---
 

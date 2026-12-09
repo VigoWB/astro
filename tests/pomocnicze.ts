@@ -160,6 +160,18 @@ export function wczytajStronyPozaSitemapa(): string[] {
  */
 export const OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA = ['Zestaw: zegarek & spinki', 'Spinki testowe z monogramem „AB”'];
 
+/**
+ * Kolejność zdjęć na stronie /galeria/ zbudowanej z danych testowych: najlepsze w kolejności z pliku, potem reszta
+ * w kolejności z pliku. Taką kolejność daje build testowy, który podmienia src/lib/losowanie.ts na stałą 0.9999999
+ * (scripts/build-testowy.mjs; przy tasowaniu od końca nic się wtedy nie przestawia). Liczymy ją z danych zwykłym filtrem,
+ * a nie przez ulozGalerie() — test nie może sprawdzać kodu jego własnym wynikiem. Pasuje tylko wtedy, gdy najlepszych jest mniej
+ * niż PORCJA_GALERII (pilnuje tego dane-testowe.spec.ts); przy większej liczbie na górze byłaby tylko część z nich.
+ * Używają jej galeria.spec.ts i dane-testowe.spec.ts — testy zależne od miejsca karty biorą je stąd, a nie z kolejności pliku.
+ */
+export function kolejnoscNaStronieTestowej<T extends { najlepsze?: boolean }>(dane: readonly T[]): T[] {
+	return [...dane.filter((zdjecie) => zdjecie.najlepsze), ...dane.filter((zdjecie) => !zdjecie.najlepsze)];
+}
+
 /** Wpisuje do formularza kontaktowego poprawne dane. */
 export async function wypelnijFormularz(page: Page) {
 	await page.getByTestId('contact-name').fill('Wiktor Testowy');

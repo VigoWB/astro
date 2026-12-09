@@ -3,6 +3,8 @@ import Layout from "../layouts/Layout.astro";
 import Galeria from "../components/Galeria.astro";
 import { kategorie } from "../data/kategorie.ts";
 import { wczytajZdjecia, zdjeciaDlaGoogle } from "../lib/galeria.ts";
+import { ulozGalerie } from "../lib/kolejnoscGalerii.ts";
+import { losowaLiczba } from "../lib/losowanie.ts";
 
 // Lista zdjęć (nazwa, opis, kategorie, wymiary, dane z aparatu) pochodzi z pliku
 // src/data/galeria.json. Ten plik generuje skrypt `npm run sync-images` —
@@ -10,7 +12,10 @@ import { wczytajZdjecia, zdjeciaDlaGoogle } from "../lib/galeria.ts";
 //
 // Wczytywanie i przygotowanie zdjęć (adresy, wersje do lightboxa) jest wspólne
 // ze stroną główną — patrz src/lib/galeria.ts.
-const zdjecia = await wczytajZdjecia();
+//
+// Kolejność jest losowana przy każdym buildzie (wdrożeniu), a najlepsze stoją na górze —
+// patrz src/lib/kolejnoscGalerii.ts. Strona główna dostaje tę samą listę bez zmian (ulozGalerie pracuje na kopii).
+const zdjecia = ulozGalerie(await wczytajZdjecia(), losowaLiczba);
 ---
 
 <Layout

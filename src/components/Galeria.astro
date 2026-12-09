@@ -1,6 +1,7 @@
 ---
 import Karta from "./ui/Karta.astro";
 import type { Zdjecie } from "../lib/galeria.ts";
+import { PORCJA_GALERII } from "../lib/kolejnoscGalerii.ts";
 
 interface Props {
 	zdjecia: Zdjecie[];
@@ -17,10 +18,11 @@ interface Props {
 const { zdjecia, kategorie = [], pokazFiltry = true, pokazZaladujWiecej = true, priorytetPierwszego = true } = Astro.props;
 
 // Ile zdjęć widać na start i ile dochodzi po każdym kliknięciu "Załaduj więcej".
-// Ta sama liczba trafia do skryptu niżej przez atrybut data-na-strone,
-// więc jest tylko jedno miejsce do zmiany. Bez przycisku "Załaduj więcej"
-// (pokazZaladujWiecej={false}) pokazujemy od razu wszystkie przekazane zdjęcia.
-const NA_STRONE = pokazZaladujWiecej ? 8 : zdjecia.length;
+// Liczba jest w src/lib/kolejnoscGalerii.ts (PORCJA_GALERII) — to ta sama, co liczba najlepszych zdjęć
+// stawianych na górze galerii, bo pierwsza porcja ma się z nich składać. Trafia do skryptu niżej
+// przez atrybut data-na-strone. Bez przycisku "Załaduj więcej" (pokazZaladujWiecej={false})
+// pokazujemy od razu wszystkie przekazane zdjęcia.
+const NA_STRONE = pokazZaladujWiecej ? PORCJA_GALERII : zdjecia.length;
 
 const poczatkowoPozostalo = Math.max(zdjecia.length - NA_STRONE, 0);
 ---

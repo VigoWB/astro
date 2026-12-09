@@ -49,6 +49,7 @@ function zdjecie({
 		kategoria,
 		wyroznione,
 		paraSuwaka,
+		najlepsze: false, // pole typu Zdjecie; strona główna go nie używa
 		exif: { iso: null, przyslona: null, ogniskowa: null, czasNaswietlania: null, dataWykonania: null, make: null, model: null, lensModel: null },
 	};
 }

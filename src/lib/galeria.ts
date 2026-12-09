@@ -39,6 +39,8 @@ interface ZdjecieZPliku {
 	wyroznione?: boolean;
 	/** Ta jedna para (wymaga identycznego kadru "po"/"przed") trafia do suwaka na pierwszym ekranie strony głównej. */
 	paraSuwaka?: boolean;
+	/** Zdjęcia na górę strony Galeria (kolejność: src/lib/kolejnoscGalerii.ts). Ustawia `sync-images -- --wyroznij`. */
+	najlepsze?: boolean;
 	exif: ExifZdjecia;
 }
 
@@ -194,6 +196,7 @@ export interface Zdjecie {
 	kategoria: string[];
 	wyroznione: boolean;
 	paraSuwaka: boolean;
+	najlepsze: boolean;
 	exif: ExifZdjecia;
 }
 
@@ -250,6 +253,9 @@ async function zbudujListeZdjec(): Promise<Zdjecie[]> {
 				kategoria: z.kategorie,
 				wyroznione: z.wyroznione ?? false,
 				paraSuwaka: z.paraSuwaka ?? false,
+				// Prawdziwy galeria.json dostaje to pole dopiero przy najbliższym `--wyroznij` — do tego czasu
+				// wszystkie są false i cała galeria jest po prostu wymieszana.
+				najlepsze: z.najlepsze ?? false,
 				exif: z.exif,
 			};
 		})

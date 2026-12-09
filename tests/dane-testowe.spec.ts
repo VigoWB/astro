@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
+import { PORCJA_GALERII } from '../src/lib/kolejnoscGalerii.ts';
+import { test, expect, kolejnoscNaStronieTestowej, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
 
 // Testy idą na stronie zbudowanej z danych testowych (`npm test` → scripts/build-testowy.mjs →
 // dist-testy/), a nie z prawdziwych zdjęć. Ten plik pilnuje dwóch rzeczy:
@@ -25,11 +26,12 @@ const dane = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galer
 const wartosciExif = (zdjecie: ZdjecieTestowe) => Object.values(zdjecie.exif ?? {});
 
 test.describe('Dane testowe', () => {
-	test('galeria pokazuje zdjęcia z tests/dane/galeria.json, w tej samej kolejności', async ({ page }) => {
+	// Kolejność kart to stała kolejność buildu testowego (najlepsze z pliku, potem reszta z pliku), a nie kolejność samego pliku.
+	test('galeria pokazuje zdjęcia z tests/dane/galeria.json, w kolejności: najlepsze, potem reszta', async ({ page }) => {
 		await page.goto('/galeria/');
 		const opisy = await page.getByTestId('gallery-item').evaluateAll((karty) => karty.map((karta) => karta.getAttribute('data-opis')));
 		expect(opisy, 'Strona nie powstała z tests/dane/galeria.json — uruchom testy przez `npm test` (najpierw build testowy)').toEqual(
-			dane.map((zdjecie) => zdjecie.opis)
+			kolejnoscNaStronieTestowej(dane).map((zdjecie) => zdjecie.opis)
 		);
 	});
 
@@ -56,7 +58,7 @@ test.describe('Dane testowe', () => {
 			dane.some((zdjecie) => !zdjecie.wyroznione),
 			'co najmniej 1 zdjęcie bez `wyroznione` — inaczej test „Wybrane prace” nie odróżni wyróżnionych od pierwszych z brzegu'
 		).toBe(true);
-		// „Najlepsze” (góra strony Galeria — strona zacznie ich używać w zadaniu o kolejności galerii): jedno zdjęcie ze znacznikiem i jedno bez.
+		// „Najlepsze” (góra strony Galeria, tests/galeria.spec.ts): jedno zdjęcie ze znacznikiem i jedno bez.
 		expect(
 			dane.some((zdjecie) => zdjecie.najlepsze),
 			'co najmniej 1 zdjęcie z `najlepsze` — inaczej test kolejności galerii nie ma czego stawiać na górze'
@@ -65,6 +67,19 @@ test.describe('Dane testowe', () => {
 			dane.some((zdjecie) => !zdjecie.najlepsze),
 			'co najmniej 1 zdjęcie bez `najlepsze` — inaczej test kolejności galerii nie odróżni najlepszych od reszty galerii'
 		).toBe(true);
+		// Najlepsze zdjęcie stojące w pliku ZA zdjęciem bez znacznika: bez niego kolejność „najlepsze na górze” byłaby taka sama jak
+		// kolejność z pliku i test kolejności niczego by nie odróżnił.
+		const pierwszeBezNajlepszych = dane.findIndex((zdjecie) => !zdjecie.najlepsze);
+		expect(
+			pierwszeBezNajlepszych !== -1 && dane.slice(pierwszeBezNajlepszych + 1).some((zdjecie) => zdjecie.najlepsze),
+			'co najmniej 1 zdjęcie z `najlepsze` stoi w pliku za zdjęciem bez `najlepsze` — inaczej test kolejności galerii nie odróżni „najlepsze na górze” od zwykłej kolejności z pliku'
+		).toBe(true);
+		// Mniej najlepszych niż PORCJA_GALERII: wtedy wszystkie stoją na górze, a build testowy ma stałą kolejność
+		// (przypadek „więcej najlepszych niż porcja” sprawdzają testy jednostkowe src/lib/kolejnoscGalerii.ts).
+		expect(
+			dane.filter((zdjecie) => zdjecie.najlepsze).length,
+			`mniej najlepszych niż PORCJA_GALERII (${PORCJA_GALERII}) — przy tylu albo więcej na górze stoi tylko część z nich i kolejność na stronie testowej nie wynika wprost z pliku`
+		).toBeLessThan(PORCJA_GALERII);
 		// Podpis z danych aparatu w podglądzie (tests/galeria.spec.ts): jedno zdjęcie z pełnym EXIF-em, jedno bez żadnego.
 		expect(
 			dane.some((zdjecie) => wartosciExif(zdjecie).length > 0 && wartosciExif(zdjecie).every((wartosc) => wartosc !== null)),

@@ -4,8 +4,9 @@ import type { Locator, Page } from '@playwright/test';
 import { formatujExif } from '../src/lib/exif.ts';
 import { odmienZdjecia } from '../src/lib/odmiana.ts';
 import { LIMIT_WYROZNIONYCH } from '../src/lib/stronaGlowna.ts';
+import { PORCJA_GALERII } from '../src/lib/kolejnoscGalerii.ts';
 import { adresZapytania } from '../src/lib/zapytanie.ts';
-import { test, expect, poczekajNaZdjecie, pokazanyPlik, plikiWersji, podstawAtrapeTurnstile, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
+import { test, expect, kolejnoscNaStronieTestowej, poczekajNaZdjecie, pokazanyPlik, plikiWersji, podstawAtrapeTurnstile, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
 
 // Oczekiwane liczby test liczy sam — z atrybutów kart (data-kategoria) i z data-na-strone —
 // zamiast wpisywać dzisiejsze dane na sztywno. Przypadki potrzebne testom (kategorie, wersje „przed”,
@@ -19,9 +20,13 @@ interface ZdjecieTestowe {
 	kategorie: string[];
 	wyroznione?: boolean;
 	paraSuwaka?: boolean;
+	najlepsze?: boolean;
 	exif?: Parameters<typeof formatujExif>[0];
 }
 const daneTestowe = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galeria.json'), 'utf8')) as ZdjecieTestowe[];
+// Kolejność kart na stronie /galeria/ (build testowy ma stałą kolejność: najlepsze z pliku, potem reszta z pliku — patrz
+// kolejnoscNaStronieTestowej w pomocnicze.ts). Testy zależne od miejsca karty biorą je stąd, a nie z kolejności samego pliku.
+const kolejnoscNaStronie = kolejnoscNaStronieTestowej(daneTestowe);
 const ileWDanychWKategorii = (kategoria: string) => daneTestowe.filter((zdjecie) => zdjecie.kategorie.includes(kategoria)).length;
 
 const karty = (page: Page) => page.getByTestId('gallery-item');
@@ -87,6 +92,25 @@ test.describe('Galeria', () => {
 	test.beforeEach(async ({ page }) => {
 		// goto czeka na zdarzenie "load" — skrypt galerii jest już wtedy uruchomiony.
 		await page.goto('/galeria/');
+	});
+
+	// Kolejność kart: najlepsze na górze, potem reszta. Oczekiwane opisy liczymy z danych (kolejnoscNaStronie — filtr po `najlepsze`),
+	// a nie przez ulozGalerie(): inaczej kod sprawdzałby sam siebie. DSC_0012 jest najlepsze, choć w pliku stoi na końcu — dlatego
+	// ten test odróżnia „najlepsze na górze” od zwykłej kolejności z pliku.
+	test('kolejność kart: najlepsze zdjęcia na górze, potem reszta (obie grupy w kolejności z danych)', async ({ page }) => {
+		const opisy = await karty(page).evaluateAll((el) => el.map((karta) => karta.getAttribute('data-opis')));
+		expect(opisy, 'Kolejność kart na /galeria/ nie jest taka: najlepsze (z `najlepsze` w danych), potem reszta — sprawdź ulozGalerie() w galeria.astro i podmianę losowania w scripts/build-testowy.mjs').toEqual(
+			kolejnoscNaStronie.map((zdjecie) => zdjecie.opis)
+		);
+	});
+
+	test('pierwsza porcja (przed „Załaduj więcej”) ma PORCJA_GALERII kart i zawiera wszystkie najlepsze zdjęcia', async ({ page }) => {
+		expect(await naStrone(page), 'Porcja galerii (data-na-strone) to nie PORCJA_GALERII z src/lib/kolejnoscGalerii.ts — sprawdź Galeria.astro').toBe(PORCJA_GALERII);
+		await expect(widoczneKarty(page), `Na start ma być widocznych ${PORCJA_GALERII} kart`).toHaveCount(PORCJA_GALERII);
+		const najlepsze = daneTestowe.filter((zdjecie) => zdjecie.najlepsze).map((zdjecie) => zdjecie.opis);
+		expect(najlepsze.length, 'Dane testowe nie mają zdjęć z `najlepsze` — pilnuje tego dane-testowe.spec.ts').toBeGreaterThan(0);
+		const opisyNaStart = await widoczneKarty(page).evaluateAll((el) => el.map((karta) => karta.getAttribute('data-opis')));
+		expect(opisyNaStart, 'Nie wszystkie najlepsze zdjęcia są w pierwszej porcji galerii').toEqual(expect.arrayContaining(najlepsze));
 	});
 
 	test('filtr kategorii: każdy przycisk pokazuje wszystkie zdjęcia ze swojej kategorii i tylko je', async ({ page }) => {
@@ -787,9 +811,10 @@ test.describe('Galeria', () => {
 	test('lightbox: podpis z danych aparatu (EXIF) jak w danych, a przy zdjęciu bez EXIF-u podpisu nie ma', async ({ page }) => {
 		const lista = widoczneKarty(page);
 		const ile = await lista.count();
-		const oczekiwany = formatujExif(daneTestowe[0].exif);
-		expect(oczekiwany, 'Pierwsze zdjęcie w danych testowych nie ma EXIF-u — dane testowe mają go mieć (pilnuje tego dane-testowe.spec.ts)').not.toBe('');
-		const indeksBezExif = daneTestowe.findIndex((zdjecie) => Object.values(zdjecie.exif ?? {}).every((wartosc) => wartosc === null));
+		// Pierwsza karta i miejsce zdjęcia bez EXIF-u liczymy w kolejności kart na stronie (kolejnoscNaStronie), nie z kolejności pliku.
+		const oczekiwany = formatujExif(kolejnoscNaStronie[0].exif);
+		expect(oczekiwany, 'Pierwsze zdjęcie na stronie testowej nie ma EXIF-u — dane testowe mają go mieć (pilnuje tego dane-testowe.spec.ts)').not.toBe('');
+		const indeksBezExif = kolejnoscNaStronie.findIndex((zdjecie) => Object.values(zdjecie.exif ?? {}).every((wartosc) => wartosc === null));
 		expect(indeksBezExif, 'Dane testowe nie mają zdjęcia bez EXIF-u (wszystkie pola `exif` null) — pilnuje tego dane-testowe.spec.ts').toBeGreaterThan(0);
 		expect(indeksBezExif, 'Zdjęcie bez EXIF-u jest poza pierwszą porcją — test przechodzi tylko po widocznych zdjęciach').toBeLessThan(ile);
 
@@ -801,7 +826,7 @@ test.describe('Galeria', () => {
 		for (let i = 0; i < indeksBezExif; i++) await page.keyboard.press('ArrowRight');
 		await expect(page.getByTestId('lightbox-licznik')).toHaveText(`${indeksBezExif + 1} / ${ile}`);
 		// Sprawdzamy, że to na pewno zdjęcie bez EXIF-u z danych (a nie przypadkowe inne).
-		await expect(page.locator('#lightbox-opis')).toHaveText(daneTestowe[indeksBezExif].opis);
+		await expect(page.locator('#lightbox-opis')).toHaveText(kolejnoscNaStronie[indeksBezExif].opis);
 		await expect(exif, 'Podpis z EXIF-em ma zostać w HTML-u (ukryty), a nie zniknąć z podglądu').toHaveCount(1);
 		await expect(exif, 'Zdjęcie bez EXIF-u ma ukryty podpis z danymi aparatu').toBeHidden();
 	});

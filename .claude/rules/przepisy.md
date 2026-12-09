@@ -38,7 +38,7 @@ Pokazanie ukrytej strony: usuń `bezIndeksowania` i wpis w `STRONY_POZA_SITEMAPA
 
 Zmiana samej wartości istniejącej zmiennej (np. nowa domena zdjęć w `PUBLIC_R2_URL`) nie zmienia kodu — w raporcie wypisz mi te same cztery miejsca: `.env`, zmienne Cloudflare Pages, sekret GitHub Actions i sekret Dependabota.
 
-**Zmiana kolorów:** blok `@theme` w `src/styles/global.css`. Kontrast według konwencji (`.claude/rules/konwencje-kodu.md`): zwykły tekst co najmniej 7:1, minimum WCAG AA 4,5:1 — sprawdź każdą parę (kontrasty są w komentarzach w `global.css`). Te same kolory są wpisane na sztywno także w:
+**Zmiana kolorów:** blok `@theme` w `src/styles/global.css`. Kontrast według konwencji (`.claude/rules/konwencje-kodu.md`): zwykły tekst co najmniej 7:1, minimum WCAG AA 4,5:1 (wyjątek: komunikaty `error` i `success` — co najmniej 4,5:1) — sprawdź każdą parę (kontrasty są w komentarzach w `global.css`). Te same kolory są wpisane na sztywno także w:
 - `public/offline.css`, `public/manifest.webmanifest` (`theme_color`, `background_color`) i `src/components/SEO.astro` (`theme-color`) — zmień je razem i podbij `CACHE_NAME` w `public/sw.js`;
 - `public/favicon.svg`, ikonach `public/icon-*.png` i `public/og-default.jpg` — te pliki przygotowuje Claude, nie edytujesz ich; napisz mi, że trzeba je zrobić od nowa;
 - znaku wodnym: `ZNAK_NA_JASNYM` i `ZNAK_NA_CIEMNYM` w `scripts/sync-images.mjs` — zmiana działa tylko na nowo wgrywane zdjęcia; już wgrane trzeba wgrać ponownie przez `npm run sync-images -- --podmien <plik>` (każde zdjęcie; robię to ja) — napisz mi o tym w raporcie.

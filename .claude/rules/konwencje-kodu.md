@@ -37,7 +37,7 @@ Dawna sekcja 8 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zm
 - Szanuj `prefers-reduced-motion`: animacje przez `motion-safe:` albo sprawdzenie w skrypcie.
 - Treść (tekst, zdjęcia, karty) ma być widoczna w HTML-u bez skryptu. Klasy, które chowają ją na potrzeby animacji (`opacity-0`, `translate-*`, `blur-*`), dokłada skrypt tuż przed animacją, a nie HTML. Warianty `noscript:` (`@media (scripting: none)`) obsługują tylko wyłączony JavaScript — nie plik skryptu, który się nie wczytał (offline, bloker, przerwane pobieranie).
 - Semantyczny HTML: `<nav>`, `<main>`, `<article>`, `<footer>`, `<button type="button">`.
-- Kontrast tekstu do tła co najmniej 4.5:1 (wymóg WCAG AA); zwykły tekst — także drugoplanowy `muted` — trzymamy co najmniej 7:1.
+- Kontrast tekstu do tła co najmniej 4.5:1 (wymóg WCAG AA); zwykły tekst — także drugoplanowy `muted` — trzymamy co najmniej 7:1. Wyjątek: komunikaty formularza w kolorach `error` (5,93:1) i `success` (6,59:1) — co najmniej 4,5:1 (decyzja Wiktora 9.12: ciemniejsze odcienie traciłyby czerwień i zieleń, a treść komunikatu niesie tekst, nie sam kolor). `error` i `success` tylko do komunikatów — nie do zwykłego tekstu.
 
 **Obrazy**
 - `<Image>` / `<Picture>` z `astro:assets` z `width`, `height`, `loading="lazy"`, `decoding="async"`.

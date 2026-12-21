@@ -31,6 +31,19 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']
+      # Sprawdzarka typów (astro check): @astrojs/language-server 2.17.4 z @astrojs/astro2tsx 0.1.6
+      # pada na każdym pliku .astro („convertToTsx is not a function”), bo w package-lock.json
+      # zostają różne wersje @emnapi/core i @emnapi/runtime. Pomijamy tylko te dwie wersje, żeby
+      # Astro 7.5 weszło ze starszą, działającą sprawdzarką; nowsze wersje Dependabot zaproponuje sam
+      # (decyzja Wiktora 21.12, PR #96). Gdy wejdą naprawione wersje, oba wpisy można usunąć.
+      - dependency-name: '@astrojs/language-server'
+        versions: ['2.17.4']
+      - dependency-name: '@astrojs/astro2tsx'
+        versions: ['0.1.6']
+      # @babel/* ciągnie w projekcie tylko magicast, a Astro używa go wyłącznie w poleceniu
+      # `astro add` — nie przy buildzie ani w testach. Bez tego wpisu co tydzień 1–4 osobne PR-y
+      # (decyzja Wiktora 21.12).
+      - dependency-name: '@babel/*'
     # Drobne aktualizacje (minor/patch) idą w dwóch zbiorczych PR-ach zamiast
     # kilkunastu osobnych — każdy PR to pełny przebieg CI z budową zdjęć.
     groups:

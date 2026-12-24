@@ -49,7 +49,7 @@ const currentPath = Astro.url.pathname;
 									<a
 										href={link.href}
 										class={isActive
-											? "underline decoration-2 underline-offset-8 pointer-events-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
+											? "underline decoration-2 underline-offset-8 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
 											: "underline-offset-8 decoration-ink/40 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-paper"}
 										aria-current={isActive ? "page" : undefined}
 									>
@@ -82,8 +82,11 @@ const currentPath = Astro.url.pathname;
 		     (border-b) — bez +1px menu zasłoniłoby kreskę oddzielającą je od paska.
 		     "md:hidden" zostaje na stałe w klasach — nawet gdyby JS nie zdążył zamknąć menu przy zmianie szerokości
 		     okna, na większym ekranie i tak się nie pokaże. Hamburger ma noscript:hidden: bez JavaScriptu
-		     menu by się nie otworzyło, a nawigację na telefonie daje wtedy stopka (te same linki z nav.ts). -->
-		<div id="menu-mobilne" class="hidden md:hidden absolute inset-x-0 top-[calc(100%+1px)] z-50 border-b border-line bg-paper">
+		     menu by się nie otworzyło, a nawigację na telefonie daje wtedy stopka (te same linki z nav.ts).
+		     W niskim oknie (telefon w poziomie, powiększenie 400%) menu ma najwyżej wysokość okna pod
+		     paskiem i przewija się w środku (scroll-py-1 zostawia przy krawędzi 4 px na obwódkę fokusu).
+		     Zmieniasz wysokość paska — zmień też obie wartości w max-h. -->
+		<div id="menu-mobilne" class="hidden md:hidden absolute inset-x-0 top-[calc(100%+1px)] z-50 border-b border-line bg-paper max-h-[calc(100dvh-6rem)] group-data-zwiniety:max-h-[calc(100dvh-3.75rem)] overflow-y-auto overscroll-contain scroll-py-1">
 			<nav aria-label="Nawigacja mobilna">
 				<Container>
 					<ul class="flex flex-col py-2">

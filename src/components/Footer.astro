@@ -7,6 +7,7 @@ import { navLinks, linkiStopki } from "../data/nav.ts";
 // W styczniu, do pierwszego wdrożenia w nowym roku, może więc zostać stary rok.
 const rok = new Date().getFullYear();
 // Adres bieżącej strony — link do niej w stopce dostaje aria-current="page", tak jak w Header.astro.
+// Po tym atrybucie klasa aria-[current=page]: podkreśla go tak samo jak aktywny link w menu.
 const currentPath = Astro.url.pathname;
 
 // Cały wygląd i układ stopki (siatka, odstępy, kolory, najechanie, obwódka przy Tab) to klasy Tailwinda,
@@ -14,14 +15,18 @@ const currentPath = Astro.url.pathname;
 // i po cichu je wyłącza. Breakpoint `sm:` (640 px): na telefonie jedna kolumna, wszystko na środku;
 // od tabletu podpis po lewej, linki po prawej.
 // Stopka stoi na ciemnym bloku (bg-blok), dlatego tekst jest jasny, a akcent to szałwia.
+// Podkreślenie linku do bieżącej strony — wspólne dla obu rodzajów linków w stopce.
+const klasyBiezacejStrony =
+  "aria-[current=page]:underline aria-[current=page]:decoration-2 aria-[current=page]:underline-offset-8";
+
 const klasyLinku =
-  "text-base font-semibold text-paper hover:text-przycisk transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-blok";
+  `text-base font-semibold text-paper hover:text-przycisk transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-blok ${klasyBiezacejStrony}`;
 
 // Link do polityki prywatności — celowo mniejszy i osobno od głównej
 // nawigacji (navLinks), która jest współdzielona z Header.astro. To link
 // prawny/informacyjny, nie część głównego menu.
 const klasyLinkuPrawnego =
-  "text-sm text-blok-tekst hover:text-przycisk transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-blok";
+  `text-sm text-blok-tekst hover:text-przycisk transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-przycisk focus-visible:ring-offset-2 focus-visible:ring-offset-blok ${klasyBiezacejStrony}`;
 ---
 
 <footer class="bg-blok py-6">

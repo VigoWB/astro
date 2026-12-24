@@ -39,7 +39,8 @@ describe("oczyscOpis", () => {
 	});
 
 	test("twarda spacja i separator linii (U+2028) to też białe znaki", () => {
-		expect(oczyscOpis("a b c")).toBe("a b c");
+		// Zapisane kodami: dosłownych nie widać, a po cichu zamienione na spacje zostawiłyby test zielony i pusty.
+		expect(oczyscOpis("a\u00A0b\u2028c")).toBe("a b c");
 	});
 
 	// Znaki niewidoczne (wąska lista z src/lib/zapytanie.ts): znikają, a nie zamieniają się na spację.

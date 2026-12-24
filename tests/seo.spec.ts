@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect, STRONY, STRONA_OFFLINE, podstawAtrapeTurnstile } from './pomocnicze';
+import { test, expect, STRONY, STRONA_OFFLINE, STRONA_404, podstawAtrapeTurnstile } from './pomocnicze';
 
 // Każda zbudowana strona ma <html lang="pl">, własny tytuł i własny opis. „Własny” znaczy: inny niż wartości domyślne
 // z Layout.astro. Strona, która zapomni przekazać title albo description, dostaje domyślne — i w wynikach Google
@@ -70,12 +70,11 @@ test('SEO: tytuły i opisy stron są unikalne', async ({ page }) => {
 });
 
 // Google wymaga w BreadcrumbList co najmniej dwóch pozycji (Schema.astro pomija krótszą listę). Strona główna
-// nie przekazuje ścieżki wcale, a strona offline (statyczny plik z public/) i 404 mogą jej nie mieć.
-// Lista prowadzi od strony głównej do strony, na której stoi. /polityka-prywatnosci/ to jedyna strona z ArticleLayout.astro,
-// który składa ścieżkę sam, więc ona musi ją mieć — inaczej zgubiona lista przeszłaby po cichu.
+// nie przekazuje ścieżki wcale, a strona offline (statyczny plik z public/) i 404 mogą jej nie mieć. Każda inna strona
+// ma mieć dokładnie jedną listę, od strony głównej do siebie — inaczej zgubiona ścieżka przeszłaby po cichu.
 const DOMENA = 'https://balansbieli.pl';
 
-test('SEO: BreadcrumbList — na „/” go nie ma, a gdzie jest, ma co najmniej 2 pozycje: od strony głównej do tej strony', async ({ page }) => {
+test('SEO: BreadcrumbList — na „/” go nie ma, a każda podstrona ma dokładnie jeden, co najmniej 2 pozycje: od strony głównej do tej strony', async ({ page }) => {
 	// Dla każdej strony: jej listy BreadcrumbList, a w każdej adresy (`item`) kolejnych pozycji.
 	const listyStron: Record<string, string[][]> = {};
 
@@ -96,16 +95,51 @@ test('SEO: BreadcrumbList — na „/” go nie ma, a gdzie jest, ma co najmniej
 		'„/polityka-prywatnosci/”: ma mieć BreadcrumbList z dokładnie 2 pozycjami — sprawdź ArticleLayout.astro i breadcrumbLabel w pliku .md'
 	).toEqual([2]);
 	for (const [adres, listy] of Object.entries(listyStron)) {
-		expect.soft(listy.length, `${adres}: ma być co najwyżej jeden BreadcrumbList`).toBeLessThanOrEqual(1);
+		if (adres === STRONA_OFFLINE || adres === STRONA_404) {
+			expect.soft(listy.length, `${adres}: ma być co najwyżej jeden BreadcrumbList`).toBeLessThanOrEqual(1);
+		} else if (adres !== '/') {
+			expect.soft(
+				listy.length,
+				`${adres}: ma być dokładnie jeden BreadcrumbList. Gdy nie ma żadnego, strona nie przekazała \`breadcrumbs\` do Layout.astro (w pliku .md: \`breadcrumbLabel\`)`
+			).toBe(1);
+		}
 		for (const pozycje of listy) {
 			expect.soft(pozycje.length, `${adres}: BreadcrumbList ma mieć co najmniej 2 pozycje`).toBeGreaterThanOrEqual(2);
 			expect.soft(pozycje[0], `${adres}: pierwsza pozycja BreadcrumbList to strona główna`).toBe(`${DOMENA}/`);
 			expect.soft(pozycje.at(-1), `${adres}: ostatnia pozycja BreadcrumbList to adres tej strony`).toBe(`${DOMENA}${adres}`);
 		}
 	}
-	// Bez tego test przeszedłby też wtedy, gdyby BreadcrumbList zniknął z całego serwisu.
-	expect(
-		Object.values(listyStron).some((listy) => listy.length > 0),
-		'Żadna strona nie ma BreadcrumbList — test niczego by nie sprawdził'
-	).toBe(true);
+});
+
+// Ikona w karcie przeglądarki: SVG dla nowych przeglądarek i zapasowa PNG dla tych, które ikon SVG nie znają.
+// Obie mają naprawdę leżeć w public/, a `sizes` przy PNG ma się zgadzać z wymiarami pliku.
+test('SEO: ikony na „/” — SVG i zapasowa PNG, oba pliki są, a wymiary PNG zgadzają się z sizes', async ({ page }) => {
+	await page.goto('/');
+
+	const ikony = await page.locator('link[rel="icon"]').evaluateAll((znaczniki) =>
+		znaczniki.map((znacznik) => ({
+			type: znacznik.getAttribute('type'),
+			sizes: znacznik.getAttribute('sizes'),
+			href: znacznik.getAttribute('href'),
+		}))
+	);
+	expect(ikony, 'Layout.astro: <link rel="icon"> to dokładnie dwa znaczniki — SVG bez sizes i PNG z sizes="192x192"').toEqual([
+		{ type: 'image/svg+xml', sizes: null, href: '/favicon.svg' },
+		{ type: 'image/png', sizes: '192x192', href: '/icon-192.png' },
+	]);
+
+	for (const { href, type } of ikony) {
+		const odpowiedz = await page.request.get(href!);
+		expect(odpowiedz.status(), `${href}: ikona ma leżeć w public/`).toBe(200);
+		expect(odpowiedz.headers()['content-type']?.split(';')[0], `${href}: content-type ma się zgadzać z type w <link>`).toBe(type);
+	}
+
+	const png = ikony[1];
+	const wymiary = await page.evaluate(async (adres) => {
+		const obraz = new Image();
+		obraz.src = adres;
+		await obraz.decode();
+		return `${obraz.naturalWidth}x${obraz.naturalHeight}`;
+	}, png.href!);
+	expect(wymiary, `${png.href}: wymiary pliku mają się zgadzać z sizes w <link>`).toBe(png.sizes);
 });

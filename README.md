@@ -16,6 +16,8 @@ Zasady pracy nad projektem i stos technologiczny opisuje [`AGENTS.md`](./AGENTS.
 | `npm test` | wszystkie etapy po kolei, jak w CI: typy → testy jednostkowe → integracyjne → e2e |
 | `npx vitest run` | same testy jednostkowe i integracyjne (Vitest, kilka sekund) |
 | `npm run test:e2e` | build na danych testowych (`dist-testy/`) + testy Playwright |
+| `npm run build:testy` | build na danych testowych do `dist-testy/` (atrapa R2, bez `.env`) |
+| `npm run preview:testy` | podgląd tego buildu (`localhost:4323`) |
 | `npm run sync-images` | dodanie nowych zdjęć z `images/` do R2 i `galeria.json` — tylko Wiktor (klucze R2 z `.env`) |
 
 ## Testy lokalnie

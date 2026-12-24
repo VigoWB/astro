@@ -3,10 +3,14 @@
 // bez przeładowania strony. ID formularza wczytywane jest z .env (PUBLIC_FORMSPREE_ID),
 // więc nic nie jest zaszyte na sztywno w kodzie — zob. .env.example.
 //
-// Atrybuty required/type/minlength zostają w markupie jako zabezpieczenie HTML5 i fallback
-// na wypadek wyłączonego JS-a (wtedy formularz i tak leci normalnym POST-em do Formspree).
+// Atrybuty required/type/minlength zostają w markupie jako zabezpieczenie HTML5.
 // Gdy JS jest dostępny, przejmuje walidację i pokazuje własne, polskie komunikaty błędów
 // zamiast natywnych dymków przeglądarki (które bywają po angielsku).
+//
+// Bez JavaScriptu formularz jest schowany (noscript:hidden): Formspree odrzuca wysyłkę bez tokenu
+// Turnstile (kod 400), a token tworzy tylko skrypt formularza. Adres e-mail stoi wtedy w akapicie
+// nad formularzem w kontakt.astro. Atrybuty action i method zostają na wypadek, gdy przy włączonym
+// JS-ie skrypt formularza się nie wczyta: wysyłka idzie wtedy zwykłym POST-em.
 //
 // Cloudflare Turnstile (ochrona przed botami) włącza się automatycznie, gdy w .env jest
 // ustawione PUBLIC_TURNSTILE_SITE_KEY — bez tej zmiennej widget po prostu się nie pokazuje,
@@ -34,7 +38,7 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 
 <form
 	id="formularz-kontaktowy"
-	class="flex max-w-xl flex-col gap-6"
+	class="flex max-w-xl flex-col gap-6 noscript:hidden"
 	action={akcjaFormularza}
 	method="POST"
 	data-formspree-id={formspreeId}
@@ -364,7 +368,23 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 
 	function ustawStatus(tekst: string, rodzaj: "wysylanie" | "sukces" | "blad" | "") {
 		rodzajStatusu = rodzaj;
-		statusFormularza.textContent = tekst;
+		// Adres e-mail w komunikacie jest linkiem mailto:. Elementy powstają przez DOM (createElement, href, textContent),
+		// nigdy przez innerHTML ani szablon HTML (CSP, a adres przychodzi z atrybutu data-email). Tekst całego komunikatu
+		// zostaje taki sam jak bez linku. Kolor link dziedziczy z komunikatu, a podkreślenie i fokus ma jak link w treści strony.
+		const kawalki = adresMailowy ? tekst.split(adresMailowy) : [tekst];
+		const zawartosc: (string | HTMLAnchorElement)[] = [];
+		kawalki.forEach((kawalek, numer) => {
+			if (numer > 0) {
+				const link = document.createElement("a");
+				link.href = `mailto:${adresMailowy}`;
+				link.textContent = adresMailowy;
+				link.className =
+					"underline underline-offset-2 hover:decoration-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ink";
+				zawartosc.push(link);
+			}
+			if (kawalek) zawartosc.push(kawalek);
+		});
+		statusFormularza.replaceChildren(...zawartosc);
 		statusFormularza.classList.remove("text-muted", "text-error", "text-success");
 		if (rodzaj === "wysylanie") statusFormularza.classList.add("text-muted");
 		if (rodzaj === "sukces") statusFormularza.classList.add("text-success");
@@ -499,7 +519,7 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 		}
 
 		if (!tokenTurnstileGotowy()) {
-			// Trzy różne przyczyny, trzy komunikaty (każdy z adresem e-mail, bo nigdzie indziej na /kontakt/ go nie ma):
+			// Trzy różne przyczyny, trzy komunikaty (każdy z adresem e-mail jako linkiem):
 			// skrypt Cloudflare się nie wczytał, widżet zgłosił błąd (albo w ogóle się nie wyrenderował), weryfikacja jeszcze trwa.
 			let komunikat: string;
 			if (!pobierzTurnstile()) {
@@ -556,7 +576,7 @@ const PRZEDZIALY_ZDJEC = ["1–5", "6–20", "21–50", "ponad 50", "Jeszcze nie
 			ustawStatus(
 				limitCzasu.przekroczonoCzas(blad)
 					? `Wysyłka trwa zbyt długo i nie wiem, czy wiadomość dotarła. Spróbuj ponownie za chwilę albo ${wskazowkaMail} — gdyby przyszła dwa razy, nic się nie stanie.`
-					: "Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.",
+					: `Nie udało się wysłać wiadomości. Sprawdź internet i blokadę reklam, a potem spróbuj jeszcze raz — albo ${wskazowkaMail}.`,
 				"blad",
 			);
 		} finally {

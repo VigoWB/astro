@@ -65,5 +65,5 @@ Zmiana samej wartości istniejącej zmiennej (np. nowa domena zdjęć w `PUBLIC_
 - poprawki (uwagi w ciągu 7 dni, do 25% zdjęć): `/faq/`, `KROKI_ZAMOWIENIA`, `FAKTY`;
 - zdanie „Retuszuję zdjęcia produktów do sklepów internetowych i reklam…”: pod nagłówkiem strony głównej i na `/oferta/`;
 - imię i nazwisko („Wiktor Brzeziński”): `siteConfig.json` (osoba i nazwa firmy), opis meta w `src/pages/o-mnie.astro`, `src/pages/polityka-prywatnosci.md`, `name` w `public/manifest.webmanifest`, `<title>` w `public/offline.html` (zmiana w `public/` = podbij `CACHE_NAME` w `public/sw.js`);
-- adres e-mail: `email` w `siteConfig.json` (z niego biorą komunikaty formularza i Schema.org) i `src/pages/polityka-prywatnosci.md` (tekst i link `mailto:`);
+- adres e-mail: `email` w `siteConfig.json` (z niego biorą komunikaty formularza, Schema.org i akapit nad formularzem na `/kontakt/`) i `src/pages/polityka-prywatnosci.md` (tekst i link `mailto:`);
 - podstawa prawna formularza (zgoda): w `src/pages/polityka-prywatnosci.md` dwa miejsca — punkt o podstawach przetwarzania i akapit o prawach (wycofanie zgody).

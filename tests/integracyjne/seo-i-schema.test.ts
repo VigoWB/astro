@@ -46,6 +46,17 @@ function adresKanoniczny(html: string): string {
 	return trafienia[0].href;
 }
 
+/** Kolor tokenu `--color-<nazwa>` z src/styles/global.css, małymi literami. */
+function kolorTokenu(nazwa: string): string {
+	const css = readFileSync(new URL("../../src/styles/global.css", import.meta.url), "utf8");
+	const token = css.match(new RegExp(`--color-${nazwa}:\\s*(#[0-9a-fA-F]{3,8})\\s*;`));
+	expect(
+		token,
+		`Nie znalazłem tokenu --color-${nazwa} w src/styles/global.css (oczekuję zapisu \`--color-${nazwa}: #rrggbb;\`) — popraw wyrażenie w tym teście`
+	).not.toBeNull();
+	return token![1].toLowerCase();
+}
+
 describe("SEO.astro", () => {
 	test("noindex tylko na stronie-szkicu (bezIndeksowania)", async () => {
 		const szkic = await wyrenderuj(SEO, { title: "T", description: "O", bezIndeksowania: true }, `${DOMENA}/oferta/`);
@@ -100,18 +111,12 @@ describe("SEO.astro", () => {
 	});
 
 	test("theme-color to kolor tła strony: taki sam jak token --color-paper w global.css", async () => {
-		const css = readFileSync(new URL("../../src/styles/global.css", import.meta.url), "utf8");
-		const token = css.match(/--color-paper:\s*(#[0-9a-fA-F]{3,8})\s*;/);
-		expect(
-			token,
-			"Nie znalazłem tokenu --color-paper w src/styles/global.css (oczekuję zapisu `--color-paper: #rrggbb;`) — popraw wyrażenie w tym teście"
-		).not.toBeNull();
-
+		const paper = kolorTokenu("paper");
 		const html = await wyrenderuj(SEO, { title: "T", description: "O" }, `${DOMENA}/galeria/`);
 		expect(
 			trescMeta(html, "name", "theme-color").toLowerCase(),
 			"theme-color w SEO.astro nie zgadza się z tokenem --color-paper z global.css — kolor tła wpisany na sztywno w SEO.astro musi iść za tokenem (przepis „Zmiana kolorów” w .claude/rules/przepisy.md)"
-		).toBe(token?.[1].toLowerCase());
+		).toBe(paper);
 	});
 
 	test("og:image:width i og:image:height to prawdziwe wymiary pliku z og:image, a opis obrazka jest niepusty i taki sam w Open Graph i Twitterze", async () => {
@@ -136,6 +141,50 @@ describe("SEO.astro", () => {
 		expect(opisOg.trim(), "og:image:alt ma być niepusty").not.toBe("");
 		expect(trescMeta(html, "name", "twitter:image:alt"), "twitter:image:alt ma być taki sam jak og:image:alt").toBe(opisOg);
 		expect(trescMeta(html, "name", "twitter:image"), "twitter:image ma wskazywać ten sam plik co og:image").toBe(adres.toString());
+	});
+});
+
+// Pliki z public/ nie widzą tokenów z global.css, więc kolory są w nich wpisane na sztywno — po zmianie tokenu trzeba je
+// przepisać ręcznie.
+describe("kolory wpisane na sztywno poza global.css", () => {
+	const PRZEPIS = "kolor wpisany na sztywno musi iść za tokenem z global.css (przepis „Zmiana kolorów” w .claude/rules/przepisy.md)";
+	const czytajPublic = (nazwa: string) => readFileSync(new URL(`../../public/${nazwa}`, import.meta.url), "utf8");
+	const offline = () => czytajPublic("offline.css").replace(/\/\*[\s\S]*?\*\//g, "");
+
+	// Wszystkie kolory #… z offline.css. Nowy kolor w tym pliku = nowy wiersz tutaj.
+	const KOLORY_OFFLINE = [
+		{ selektor: "body", wlasciwosc: "background", token: "paper" },
+		{ selektor: "body", wlasciwosc: "color", token: "ink" },
+		{ selektor: "h1", wlasciwosc: "color", token: "ink" },
+		{ selektor: "a", wlasciwosc: "color", token: "ink" },
+		{ selektor: "p", wlasciwosc: "color", token: "muted" },
+	];
+
+	/** Wartości właściwości z reguł CSS o dokładnie takim selektorze („a” to nie „a:hover”), małymi literami. */
+	function wartosci(css: string, selektor: string, wlasciwosc: string): string[] {
+		return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+			.filter(([, selektory]) => selektory.split(",").some((s) => s.trim() === selektor))
+			.flatMap(([, , blok]) => blok.split(";").map((deklaracja) => deklaracja.split(":")))
+			.filter(([nazwa]) => nazwa.trim() === wlasciwosc)
+			.map(([, ...wartosc]) => wartosc.join(":").trim().toLowerCase());
+	}
+
+	test("manifest.webmanifest: theme_color i background_color to kolor tła (paper)", () => {
+		const manifest = JSON.parse(czytajPublic("manifest.webmanifest")) as Record<string, string | undefined>;
+		for (const pole of ["theme_color", "background_color"]) {
+			expect.soft(manifest[pole]?.toLowerCase(), `public/manifest.webmanifest, ${pole}: ${PRZEPIS}`).toBe(kolorTokenu("paper"));
+		}
+	});
+
+	test.each(KOLORY_OFFLINE)("offline.css: „$wlasciwosc” w „$selektor” to token $token", ({ selektor, wlasciwosc, token }) => {
+		expect(wartosci(offline(), selektor, wlasciwosc), `public/offline.css, ${selektor} { ${wlasciwosc} }: ${PRZEPIS}`).toEqual([kolorTokenu(token)]);
+	});
+
+	test("offline.css: kolorów #… jest tyle, ile sprawdza ten test", () => {
+		expect(
+			offline().match(/#[0-9a-fA-F]{3,8}(?![\w-])/g),
+			`public/offline.css ma inną liczbę kolorów #… niż lista KOLORY_OFFLINE w tym teście — nowy kolor to nowy wiersz na liście; ${PRZEPIS}`
+		).toHaveLength(KOLORY_OFFLINE.length);
 	});
 });
 

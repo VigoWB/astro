@@ -1030,6 +1030,7 @@ test.describe('Galeria na stronie głównej', () => {
 		// (para do suwaka idzie na pierwszy ekran, a nie do „Wybranych prac”), najwyżej LIMIT_WYROZNIONYCH (src/lib/stronaGlowna.ts).
 		// Dziś to 4 zdjęcia. Gdyby strona wzięła pierwsze zdjęcia z brzegu zamiast wyróżnionych, opisy by się rozjechały —
 		// dlatego dane testowe mają też zdjęcia bez `wyroznione` (pilnuje tego dane-testowe.spec.ts).
+		// Para do suwaka jest w danych wyróżniona, więc test czerwieni się też wtedy, gdy strona przestanie ją pomijać.
 		const oczekiwaneOpisy = daneTestowe
 			.filter((zdjecie) => zdjecie.wyroznione && !zdjecie.paraSuwaka)
 			.slice(0, LIMIT_WYROZNIONYCH)
@@ -1041,6 +1042,20 @@ test.describe('Galeria na stronie głównej', () => {
 		await expect(wybranePrace, 'Sekcja „Wybrane prace” ma inną liczbę kart niż zdjęć wyróżnionych w danych testowych').toHaveCount(oczekiwaneOpisy.length);
 		const opisy = await wybranePrace.evaluateAll((el) => el.map((karta) => karta.getAttribute('data-opis')));
 		expect(opisy, '„Wybrane prace” to nie zdjęcia wyróżnione w danych (albo w innej kolejności) — sprawdź wybierzWyroznione w src/lib/stronaGlowna.ts').toEqual(oczekiwaneOpisy);
+	});
+
+	test('strona główna: zdjęcie z suwaka nie powtarza się w „Wybranych pracach”', async ({ page }) => {
+		const para = daneTestowe.find((zdjecie) => zdjecie.paraSuwaka);
+		expect(para, 'Dane testowe nie mają pary do suwaka (`paraSuwaka`) — pilnuje tego dane-testowe.spec.ts').toBeDefined();
+
+		await page.goto('/');
+		await expect(page.locator('[data-porownanie-po]'), 'W suwaku ma stać para oznaczona w danych (`paraSuwaka`)').toHaveAttribute('alt', para!.opis);
+		const opisy = await page
+			.getByRole('region', { name: 'Wybrane prace' })
+			.getByTestId('gallery-item')
+			.evaluateAll((el) => el.map((karta) => karta.getAttribute('data-opis')));
+		expect(opisy.length, 'Sekcja „Wybrane prace” nie ma kart — test niczego by nie sprawdził').toBeGreaterThan(0);
+		expect(opisy, 'Zdjęcie z suwaka stoi drugi raz w „Wybranych pracach” — sprawdź wybierzWyroznione w index.astro').not.toContain(para!.opis);
 	});
 
 	test('lightbox „Wybranych prac”: link „Zapytaj o podobny retusz” z opisem zdjęcia prowadzi na /kontakt/', async ({ page }) => {

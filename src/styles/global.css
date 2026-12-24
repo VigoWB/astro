@@ -67,9 +67,17 @@ html,body {
 /* Przyklejony pasek u góry (telefon i tablet, do lg) ma po zwinięciu 60 px (h-15 w Header.astro).
    Bez tego odstępu przeglądarka dosuwa element z fokusem — np. przy Shift+Tab w górę strony —
    do samej górnej krawędzi okna, czyli pod pasek (WCAG 2.4.11). 4,5 rem = 3,75 rem paska + 0,75 rem zapasu.
-   Od lg nagłówek to pasek boczny i nic nie zasłania treści od góry. Zmieniasz wysokość paska — zmień i tu. */
+   Od lg nagłówek to pasek boczny i nic nie zasłania treści od góry. Zmieniasz wysokość paska — zmień i tu.
+   Wyjątek: gdy fokus jest w samym nagłówku, odstępu nie ma. Przycisk menu, logo i linki leżą w tej strefie,
+   więc przeglądarka brałaby je za zasłonięte i przewijała stronę (przy zamykaniu menu o ok. pół ekranu),
+   choć pasek i tak stoi w miejscu. Celowo :focus, nie :focus-visible — po stuknięciu palcem fokus ustawia
+   skrypt i :focus-visible nie pasuje. */
 @media (width < 64rem) {
   html {
     scroll-padding-top: 4.5rem;
+  }
+
+  html:has(#naglowek :focus) {
+    scroll-padding-top: 0;
   }
 }

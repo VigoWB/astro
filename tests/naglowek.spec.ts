@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { navLinks } from '../src/data/nav.ts';
 import { test, expect, STRONA_404 } from './pomocnicze';
 
@@ -15,6 +15,24 @@ const wysokoscPaska = (page: Page) =>
 // Górna krawędź treści liczona od początku strony (nie od okna) — przy zwijaniu paska nie może się zmienić.
 const poczatekTresci = (page: Page) =>
 	page.locator('#glowna-tresc').evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+
+const pozycjaStrony = (page: Page) => page.evaluate(() => window.scrollY);
+
+// Przewija na 400 px i upewnia się, że strona naprawdę tam stoi — na za krótkiej stronie testy „strona się nie przesuwa”
+// przeszłyby na pusto.
+const przewinNa400 = async (page: Page) => {
+	await page.evaluate(() => window.scrollTo(0, 400));
+	await expect.poll(() => wysokoscPaska(page)).toBe(60);
+	expect(await pozycjaStrony(page), 'Strona testowa jest za krótka, żeby przewinąć ją na 400 px').toBe(400);
+};
+
+// Kliknięcie myszą w środek elementu zamiast locator.click(): Playwright przed click() sam dosuwa element do okna i liczy
+// przy tym scroll-padding-top, więc przycisk z przyklejonego paska bierze za zasłonięty i przewija stronę (z 400 na 60 px),
+// zanim cokolwiek kliknie — także z poprawką w global.css.
+const kliknijMysza = async (page: Page, cel: Locator) => {
+	const ramka = (await cel.boundingBox())!;
+	await page.mouse.click(ramka.x + ramka.width / 2, ramka.y + ramka.height / 2);
+};
 
 test.describe('nagłówek na telefonie', () => {
 	test.beforeEach(async ({ page }) => {
@@ -257,6 +275,77 @@ test.describe('nagłówek na telefonie', () => {
 		await expect(tlo).toHaveClass(MA_KLASE_HIDDEN);
 		expect(page.url(), 'Nawigacja miała być wstrzymana — test nie sprawdza wtedy zamykania menu').toBe(adresPrzedKliknieciem);
 	});
+
+	// Przycisk menu, logo i linki nagłówka leżą w strefie scroll-padding-top (global.css). Bez wyjątku dla fokusu w nagłówku
+	// przeglądarka przy każdym focus() przewijała stronę, żeby je „odsłonić”, choć przyklejony pasek i tak stoi w miejscu.
+	test('otwarcie menu nie przesuwa przewiniętej strony', async ({ page }) => {
+		const menu = page.locator('#menu-mobilne');
+		await przewinNa400(page);
+
+		await kliknijMysza(page, page.locator('#przycisk-menu'));
+		await expect(menu).toBeVisible();
+		await expect(menu.getByRole('link').first()).toBeFocused();
+		expect(await pozycjaStrony(page)).toBe(400);
+	});
+
+	const SPOSOBY_ZAMKNIECIA = [
+		{
+			nazwa: 'stuknięciem w tło',
+			// Dół ekranu — pod menu, w przyciemnione tło.
+			zamknij: (page: Page) => page.mouse.click(187, 600),
+		},
+		{
+			nazwa: 'klawiszem Escape',
+			zamknij: (page: Page) => page.keyboard.press('Escape'),
+		},
+		{
+			nazwa: 'krzyżykiem',
+			// Celowo nie mysz: Chromium po kliknięciu myszą sam daje przyciskowi fokus, więc focus() ze skryptu nic już nie
+			// przewija i test byłby zielony także bez poprawki. Safari (też na iPhonie) fokusu wtedy nie daje — sam
+			// dispatchEvent('click') odtwarza ten przypadek.
+			zamknij: (page: Page) => page.locator('#przycisk-menu').dispatchEvent('click'),
+		},
+	];
+
+	for (const { nazwa, zamknij } of SPOSOBY_ZAMKNIECIA) {
+		test(`zamknięcie menu ${nazwa} nie przesuwa przewiniętej strony`, async ({ page }) => {
+			const przycisk = page.locator('#przycisk-menu');
+			const menu = page.locator('#menu-mobilne');
+			await przewinNa400(page);
+
+			await kliknijMysza(page, przycisk);
+			await expect(menu).toBeVisible();
+			// Porównujemy z pozycją przy otwartym menu, nie z 400: przesunięcie przy otwieraniu łapie test wyżej,
+			// a ten ma sprawdzić samo zamykanie.
+			const przedZamknieciem = await pozycjaStrony(page);
+
+			await zamknij(page);
+			await expect(menu).toBeHidden();
+			await expect(przycisk).toBeFocused();
+			expect(await pozycjaStrony(page)).toBe(przedZamknieciem);
+		});
+	}
+
+	test('przejścia klawiaturą po pasku i menu nie przesuwają przewiniętej strony', async ({ page }) => {
+		const przycisk = page.locator('#przycisk-menu');
+		const pierwszyLink = page.locator('#menu-mobilne a').first();
+		const logo = page.locator('#pasek-naglowka a[aria-label="balansbieli.pl — strona główna"]');
+		await przewinNa400(page);
+
+		const kroki = [
+			{ nazwa: 'fokus na przycisku menu', wykonaj: () => przycisk.focus(), cel: przycisk },
+			{ nazwa: 'Enter (otwarcie menu)', wykonaj: () => page.keyboard.press('Enter'), cel: pierwszyLink },
+			{ nazwa: 'Shift+Tab na przycisk', wykonaj: () => page.keyboard.press('Shift+Tab'), cel: przycisk },
+			{ nazwa: 'Tab na link', wykonaj: () => page.keyboard.press('Tab'), cel: pierwszyLink },
+			{ nazwa: 'Escape (zamknięcie menu)', wykonaj: () => page.keyboard.press('Escape'), cel: przycisk },
+			{ nazwa: 'Shift+Tab na logo', wykonaj: () => page.keyboard.press('Shift+Tab'), cel: logo },
+		];
+		for (const { nazwa, wykonaj, cel } of kroki) {
+			await wykonaj();
+			await expect(cel, `${nazwa}: fokus nie tam, gdzie trzeba`).toBeFocused();
+			expect(await pozycjaStrony(page), `${nazwa}: strona się przesunęła`).toBe(400);
+		}
+	});
 });
 
 test.describe('nagłówek na komputerze', () => {
@@ -334,6 +423,24 @@ test.describe('fokus a przyklejony pasek na telefonie', () => {
 			});
 			expect(odstep, `Krok ${krok + 1}: element z fokusem schowany pod paskiem (jego górna krawędź jest ${-odstep} px nad dolną krawędzią paska)`).toBeGreaterThanOrEqual(0);
 		}
+	});
+
+	test('po wyjściu Tabem z nagłówka do treści odstęp pod paskiem wraca', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto('/galeria/');
+		const filtr = page.getByTestId('gallery-filters').getByRole('button').first();
+		const goraFiltra = () => filtr.evaluate((el) => el.getBoundingClientRect().top);
+
+		await page.locator('#przycisk-menu').focus();
+		// Pierwszy filtr 30 px od góry okna, czyli częściowo pod paskiem (60 px).
+		await filtr.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 30));
+		await expect.poll(() => wysokoscPaska(page)).toBe(60);
+		expect(await goraFiltra(), 'Filtr nie stoi częściowo pod paskiem — test nic by nie sprawdził').toBeCloseTo(30, 0);
+
+		await page.keyboard.press('Tab');
+		await expect(filtr).toBeFocused();
+		const dolPaska = await page.locator('#pasek-naglowka').evaluate((el) => el.getBoundingClientRect().bottom);
+		expect(await goraFiltra(), 'Element z fokusem został schowany pod paskiem').toBeGreaterThanOrEqual(dolPaska);
 	});
 });
 

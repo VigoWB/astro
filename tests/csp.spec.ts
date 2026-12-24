@@ -255,28 +255,46 @@ test('CSP: wysyłka formularza kontaktowego do Formspree – brak naruszeń', as
 	await sprawdzBrakNaruszen(page, 'wysyłka formularza');
 });
 
-// Zwykle formularz wysyła fetch (pilnuje go connect-src, test wyżej), a form-action działa tylko przy wysyłce bez
-// JavaScriptu: wtedy przeglądarka robi zwykły POST pod adres z action formularza (https://formspree.io/f/…).
-// Polityka z public/_headers jest nałożona w test.beforeEach, jak w pozostałych testach pliku.
-test.describe('bez JavaScriptu', () => {
-	test.use({ javaScriptEnabled: false });
-
-	test('CSP: wysyłka formularza kontaktowego bez JavaScriptu do Formspree – form-action nie blokuje', async ({ page }) => {
+// Zwykle formularz wysyła fetch (pilnuje go connect-src, test wyżej), a form-action działa tylko przy wysyłce zwykłym
+// POST-em: przeglądarka idzie wtedy pod adres z action formularza (https://formspree.io/f/…). Zdarza się to, gdy JavaScript
+// jest włączony, ale plik skryptu formularza się nie wczytał (offline, bloker, przerwane pobieranie): formularz jest
+// wtedy widoczny, a nikt nie przejmuje wysyłki. Bez JavaScriptu formularza nie widać (noscript:hidden), więc tego
+// przypadku nie da się sprawdzić z wyłączonym JS-em. Polityka z public/_headers jest nałożona w test.beforeEach,
+// jak w pozostałych testach pliku.
+test.describe('skrypt formularza się nie wczytał', () => {
+	test('CSP: wysyłka formularza kontaktowego zwykłym POST-em do Formspree – form-action nie blokuje', async ({ page }) => {
+		// Blokujemy tylko plik skryptu formularza (ContactForm…js w /_astro/); JavaScript strony działa dalej.
+		let zablokowane = 0;
+		await page.route('**/_astro/ContactForm*.js', async (route) => {
+			zablokowane++;
+			await route.abort();
+		});
 		// Formspree jest podstawione (nic nie wychodzi do internetu), ale zapytanie musi wyjść: gdyby form-action
 		// nie miał https://formspree.io, przeglądarka zablokowałaby wysyłkę, zanim zapytanie w ogóle powstanie.
 		await page.route('**/formspree.io/**', (route) =>
 			route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Formspree (atrapa)</title>' })
 		);
+		// Skrypt Turnstile (api.js) ładuje Layout.astro także wtedy — atrapa trzyma test z dala od sieci Cloudflare.
+		await podstawAtrapeTurnstile(page);
 		await page.goto('/kontakt/', { waitUntil: 'load' });
+		expect(zablokowane, 'Nie zablokowano żadnego pliku — sprawdź nazwę skryptu formularza w dist-testy/_astro/').toBeGreaterThan(0);
 		await sprawdzIdFormspree(page);
 
-		// Pola wypełnia się przez fill po data-testid — to działa bez JavaScriptu; walidacja jest natywna (required).
+		const formularz = page.getByTestId('contact-form');
+		await expect(formularz, 'Z włączonym JavaScriptem formularz ma być widoczny, także gdy jego skrypt się nie wczytał').toBeVisible();
+		// Skrypt formularza wyłącza natywną walidację (noValidate) przy starcie — przy false wiadomo, że nie działał.
+		expect(
+			await formularz.evaluate((el) => (el as HTMLFormElement).noValidate),
+			'Skrypt formularza się wykonał mimo blokady — test niczego by nie sprawdzał'
+		).toBe(false);
+
+		// Pola wypełnia się przez fill po data-testid; walidacja jest natywna (required).
 		await wypelnijFormularz(page);
 
 		const zapytanie = page.waitForRequest((r) => r.method() === 'POST' && r.url().startsWith('https://formspree.io/f/'), { timeout: 5_000 });
 		await page.getByTestId('contact-submit').click();
 		await zapytanie.catch(() => {
-			throw new Error('form-action w public/_headers blokuje wysyłkę formularza bez JavaScriptu — zapytanie POST do https://formspree.io/f/ nie wyszło');
+			throw new Error('form-action w public/_headers blokuje wysyłkę formularza zwykłym POST-em — zapytanie POST do https://formspree.io/f/ nie wyszło');
 		});
 	});
 });

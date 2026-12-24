@@ -46,13 +46,32 @@ const komunikaty = {
 	zaDlugo: (adres: string) =>
 		`Wysyłka trwa zbyt długo i nie wiem, czy wiadomość dotarła. Spróbuj ponownie za chwilę albo napisz na ${adres} — gdyby przyszła dwa razy, nic się nie stanie.`,
 	odrzucone: (adres: string) => `Nie udało się wysłać wiadomości. Sprawdź dane i spróbuj jeszcze raz albo napisz na ${adres}.`,
+	// Wysyłka zawiodła z innego powodu niż limit czasu: brak sieci, blokada formspree.io (bloker reklam, filtr firmowy)
+	// albo odpowiedź bez zgodnych nagłówków CORS — przeglądarka w każdym z tych przypadków kończy fetch tym samym błędem.
+	bladSieci: (adres: string) =>
+		`Nie udało się wysłać wiadomości. Sprawdź internet i blokadę reklam, a potem spróbuj jeszcze raz — albo napisz na ${adres}.`,
 };
+
+// W komunikacie adres e-mail jest linkiem mailto: (ContactForm.astro, ustawStatus). Sprawdzamy link, jego tekst
+// i wygląd: kolor ma po komunikacie (nie domyślny kolor linku przeglądarki), a podkreślenie jak link w treści strony.
+async function sprawdzLinkAdresuWKomunikacie(page: Page, adres: string) {
+	const link = status(page).getByRole('link');
+	await expect(link, 'Adres e-mail w komunikacie ma być jednym linkiem').toHaveCount(1);
+	await expect(link).toHaveAttribute('href', `mailto:${adres}`);
+	await expect(link).toHaveText(adres);
+	await expect(link).toHaveCSS('text-decoration-line', 'underline');
+	const [kolorLinku, kolorKomunikatu] = await Promise.all([
+		link.evaluate((el) => getComputedStyle(el).color),
+		status(page).evaluate((el) => getComputedStyle(el).color),
+	]);
+	expect(kolorLinku, 'Link w komunikacie ma dziedziczyć kolor komunikatu').toBe(kolorKomunikatu);
+}
 
 // Podstawia odpowiedź Formspree i zapisuje, co formularz faktycznie wysłał. Odpowiedź domyślnie jest JSON-em;
 // `contentType` pozwala podstawić np. HTML (strona błędu bramki zamiast JSON-a).
 async function podstawFormspree(
 	page: Page,
-	reakcja: { status: number; body?: unknown; contentType?: string } | 'brak-sieci'
+	reakcja: { status: number; body?: unknown; contentType?: string; naglowki?: Record<string, string> } | 'brak-sieci'
 ): Promise<Wyslane[]> {
 	const wyslane: Wyslane[] = [];
 	await page.route('**/formspree.io/**', async (route) => {
@@ -66,6 +85,9 @@ async function podstawFormspree(
 			.fulfill({
 				status: reakcja.status,
 				contentType: reakcja.contentType ?? 'application/json',
+				// Playwright sam dokłada access-control-allow-origin, gdy odpowiedź go nie ma — własny nagłówek (np. obcy adres)
+				// wyłącza to dokładanie i pozwala zasymulować odpowiedź bez zgodnych nagłówków CORS.
+				headers: reakcja.naglowki,
 				body: typeof reakcja.body === 'string' ? reakcja.body : JSON.stringify(reakcja.body ?? {}),
 			})
 			.catch(() => {});
@@ -345,7 +367,7 @@ test.describe('Formularz kontaktowy', () => {
 		await expect(status(page)).toBeEmpty();
 	});
 
-	test('błąd sieci: komunikat o braku połączenia, wpisana wiadomość zostaje', async ({ page }) => {
+	test('błąd sieci: komunikat z adresem e-mail (link mailto:), wpisana wiadomość zostaje', async ({ page }) => {
 		await podstawFormspree(page, 'brak-sieci');
 		await otworzFormularz(page);
 		await sprawdzIdFormspree(page);
@@ -354,8 +376,33 @@ test.describe('Formularz kontaktowy', () => {
 
 		await page.getByTestId('contact-submit').click();
 
-		await expect(status(page)).toHaveText('Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.');
+		const adres = await adresMailowyFormularza(page);
+		await expect(status(page)).toHaveText(komunikaty.bladSieci(adres));
+		await sprawdzLinkAdresuWKomunikacie(page, adres);
 		// Można spróbować jeszcze raz bez przepisywania wiadomości.
+		await expect(page.getByTestId('contact-message')).toHaveValue('To jest testowa wiadomość o wystarczającej długości.');
+	});
+
+	test('odpowiedź Formspree (503) bez zgodnych nagłówków CORS: ten sam komunikat co przy błędzie sieci, nie „usługa nie działa”', async ({ page }) => {
+		// Obcy access-control-allow-origin: przeglądarka odrzuca taką odpowiedź i fetch kończy się błędem sieci (TypeError),
+		// choć zapytanie wyszło i serwer odpowiedział. Tak wygląda m.in. bramka firmowa, która podstawia własną stronę błędu.
+		const wyslane = await podstawFormspree(page, {
+			status: 503,
+			body: { ok: false },
+			naglowki: { 'access-control-allow-origin': 'https://example.com' },
+		});
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		const adres = await adresMailowyFormularza(page);
+		await expect(status(page)).toHaveText(komunikaty.bladSieci(adres));
+		await sprawdzLinkAdresuWKomunikacie(page, adres);
+		expect(wyslane, 'Zapytanie do Formspree nie wyszło — test nie sprawdza odpowiedzi bez CORS').toHaveLength(1);
+		await expect(page.getByTestId('contact-submit')).toBeEnabled();
 		await expect(page.getByTestId('contact-message')).toHaveValue('To jest testowa wiadomość o wystarczającej długości.');
 	});
 
@@ -388,6 +435,23 @@ test.describe('Formularz kontaktowy', () => {
 		await expect(page.getByTestId('contact-message')).toHaveValue('To jest testowa wiadomość o wystarczającej długości.');
 	});
 
+	test('adres e-mail w komunikacie (np. 429) jest linkiem mailto:, a tekst komunikatu zostaje taki sam jak bez linku', async ({ page }) => {
+		await podstawFormspree(page, { status: 429, body: { ok: false, error: 'Too many requests' } });
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+
+		await page.getByTestId('contact-submit').click();
+
+		const adres = await adresMailowyFormularza(page);
+		// Cały tekst (textContent) bez zmian — link niczego nie dopisuje ani nie ucina.
+		await expect(status(page)).toHaveText(komunikaty.zaDuzoProb(adres));
+		await sprawdzLinkAdresuWKomunikacie(page, adres);
+		// Link jest elementem zbudowanym przez DOM, więc cały komunikat to tylko tekst i ten jeden link.
+		expect(await status(page).evaluate((el) => [...el.children].map((dziecko) => dziecko.tagName))).toEqual(['A']);
+	});
+
 	test('odpowiedź błędu 400 z treścią HTML (nie JSON): komunikat z adresem, bez błędu strony', async ({ page }) => {
 		const bledyStrony: string[] = [];
 		page.on('pageerror', (blad) => bledyStrony.push(blad.message));
@@ -402,6 +466,28 @@ test.describe('Formularz kontaktowy', () => {
 		await expect(status(page)).toHaveText(komunikaty.odrzucone(await adresMailowyFormularza(page)));
 		await expect(page.getByTestId('contact-submit')).toBeEnabled();
 		expect(bledyStrony, 'Odpowiedź niebędąca JSON-em wywołała błąd strony').toEqual([]);
+	});
+
+	test('pole-pułapka _gotcha: jest w formularzu, niewidoczne, poza kolejnością Tab, a do Formspree idzie puste', async ({ page }) => {
+		const wyslane = await podstawFormspree(page, { status: 200 });
+		await otworzFormularz(page);
+		await sprawdzIdFormspree(page);
+
+		// Formspree rozpoznaje bota po wypełnionym polu o tej nazwie — zmiana nazwy po cichu wyłącza ochronę.
+		const pulapka = page.locator('input[name="_gotcha"]');
+		await expect(pulapka, 'Pole-pułapka _gotcha zniknęło z formularza albo zmieniło nazwę').toHaveCount(1);
+		await expect(pulapka).toBeHidden();
+		await expect(pulapka).toHaveAttribute('tabindex', '-1');
+
+		await wypelnijFormularz(page);
+		await poczekajNaTokenTurnstile(page);
+		await page.getByTestId('contact-submit').click();
+		await expect(status(page)).toContainText('Dziękuję! Wiadomość została wysłana');
+
+		expect(wyslane).toHaveLength(1);
+		const pola = polaWysylki(wyslane[0].tresc);
+		expect(Object.keys(pola), 'Pole _gotcha nie poszło do Formspree').toContain('_gotcha');
+		expect(pola._gotcha, 'Człowiek nie wypełnia pola-pułapki — w wysyłce ma być puste').toBe('');
 	});
 
 	test('walidacja: najkrótsze imię to 2 znaki (spacje na brzegach się nie liczą), najkrótsza wiadomość to 10 znaków', async ({ page }) => {
@@ -430,6 +516,49 @@ test.describe('Formularz kontaktowy', () => {
 		await wiadomosc.fill('1234567890');
 		await wiadomosc.press('Tab');
 		await sprawdzBrakBleduWTrakciePisania(page, bladWiadomosci, wiadomosc);
+	});
+});
+
+// Adres e-mail stoi na stałe w akapicie nad formularzem (src/pages/kontakt.astro): pomaga, gdy wysyłka zawiedzie
+// (bloker reklam, awaria skryptu formularza, brak JavaScriptu) i klient nie ma adresu z komunikatu błędu.
+test.describe('Strona kontaktu: adres e-mail na stałe', () => {
+	test('akapit nad formularzem podaje adres jako link mailto:', async ({ page }) => {
+		await page.goto('/kontakt/');
+		const adres = await adresMailowyFormularza(page);
+
+		const akapit = page.getByTestId('kontakt-adres-email');
+		await expect(akapit).toBeVisible();
+		await expect(akapit).toHaveText(`Wolisz zwykłego maila? Napisz na ${adres}.`);
+		const link = akapit.getByRole('link');
+		await expect(link).toHaveCount(1);
+		await expect(link).toHaveAttribute('href', `mailto:${adres}`);
+		await expect(link).toHaveText(adres);
+
+		// Akapit stoi nad formularzem, a nie pod nim.
+		const ramkaAkapitu = await akapit.boundingBox();
+		const ramkaFormularza = await page.getByTestId('contact-form').boundingBox();
+		expect(ramkaAkapitu, 'Akapit z adresem nie ma ramki na stronie').not.toBeNull();
+		expect(ramkaFormularza, 'Formularz nie ma ramki na stronie').not.toBeNull();
+		expect(ramkaAkapitu!.y + ramkaAkapitu!.height, 'Akapit z adresem ma stać nad formularzem').toBeLessThanOrEqual(ramkaFormularza!.y);
+	});
+});
+
+// Bez JavaScriptu formularz jest schowany (noscript:hidden = media query scripting: none): Formspree odrzuca wysyłkę
+// bez tokenu Turnstile, a token tworzy tylko skrypt formularza. Zostaje akapit z adresem e-mail.
+test.describe('Strona kontaktu bez JavaScriptu', () => {
+	test.use({ javaScriptEnabled: false });
+
+	test('formularz jest schowany, a akapit z adresem e-mail widoczny', async ({ page }) => {
+		await page.goto('/kontakt/');
+
+		// toBeHidden przechodzi też dla elementu, którego nie ma — dlatego najpierw sprawdzamy, że jest w HTML-u.
+		await expect(page.getByTestId('contact-form'), 'Formularz ma być w HTML-u (schowany, nie usunięty)').toHaveCount(1);
+		await expect(page.getByTestId('contact-form')).toBeHidden();
+
+		const adres = await adresMailowyFormularza(page);
+		const akapit = page.getByTestId('kontakt-adres-email');
+		await expect(akapit).toBeVisible();
+		await expect(akapit.getByRole('link')).toHaveAttribute('href', `mailto:${adres}`);
 	});
 });
 

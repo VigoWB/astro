@@ -51,6 +51,71 @@ test.describe('nagłówek na telefonie', () => {
 		await expect.poll(gornaKrawedzMenu).toBe(60);
 	});
 
+	// Telefon w poziomie i powiększenie 400% (okno 320×256): menu jest wyższe niż miejsce pod paskiem. Leży w przyklejonym
+	// pasku, więc przewinięcie strony go nie przesuwa — musi kończyć się na dole okna i przewijać się w środku.
+	// Samo click() na ostatnim linku by tego nie sprawdziło: Playwright klika w środek, a ten bywa w oknie mimo ucięcia.
+	test('w niskim oknie (320×256) menu kończy się na dole okna, a każdy link da się zobaczyć w całości', async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 256 });
+		const przycisk = page.getByRole('button', { name: 'Menu', exact: true });
+		const menu = page.locator('#menu-mobilne');
+		const ostatniLink = menu.getByRole('link').last();
+
+		// Ile miejsca zostaje na obwódkę fokusu przy bliższej krawędzi menu (ujemne = przycięta).
+		// 4 px to obwódka (ring-2 + ring-offset-2), 1 px to dolna kreska menu.
+		const zapasNaObwodke = () =>
+			page.evaluate(() => {
+				const link = document.activeElement!.getBoundingClientRect();
+				const ramka = document.getElementById('menu-mobilne')!.getBoundingClientRect();
+				return Math.min(link.top - 4 - ramka.top, ramka.bottom - 1 - (link.bottom + 4));
+			});
+
+		const sprawdzMenu = async (stan: string, pasek: number) => {
+			await przycisk.click();
+			await expect(menu).toBeVisible();
+
+			// Tab w dół do ostatniego linku i Shift+Tab z powrotem: menu przy żadnej krawędzi nie obcina obwódki.
+			const ile = await menu.getByRole('link').count();
+			for (const klawisz of [...Array(ile - 1).fill('Tab'), ...Array(ile - 1).fill('Shift+Tab')]) {
+				await page.keyboard.press(klawisz);
+				expect(await zapasNaObwodke(), `${stan}, ${klawisz}: obwódka fokusu przycięta przez menu`).toBeGreaterThanOrEqual(0);
+			}
+			await expect(menu.getByRole('link').first()).toBeFocused();
+
+			const przewiniecie = await page.evaluate(() => window.scrollY);
+			await ostatniLink.scrollIntoViewIfNeeded();
+
+			const wymiary = await ostatniLink.evaluate((link) => {
+				const ramkaMenu = link.closest('#menu-mobilne')!.getBoundingClientRect();
+				const ramkaLinku = link.getBoundingClientRect();
+				return {
+					goraMenu: ramkaMenu.top,
+					dolMenu: ramkaMenu.bottom,
+					goraLinku: ramkaLinku.top,
+					dolLinku: ramkaLinku.bottom,
+					dolOkna: window.innerHeight,
+				};
+			});
+
+			expect(await page.evaluate(() => window.scrollY), `${stan}: ma się przewinąć samo menu, a nie strona`).toBe(przewiniecie);
+			expect(await wysokoscPaska(page), `${stan}: pasek ma mieć ${pasek} px`).toBe(pasek);
+			// Równość, nie „najwyżej”: w tak niskim oknie menu zajmuje całe miejsce pod paskiem, przy obu jego wysokościach.
+			expect(wymiary.dolMenu, `${stan}: menu ma się kończyć dokładnie na dole okna`).toBe(wymiary.dolOkna);
+			expect(wymiary.goraLinku, `${stan}: ostatni link ucięty u góry menu`).toBeGreaterThanOrEqual(wymiary.goraMenu);
+			expect(wymiary.dolLinku, `${stan}: ostatni link ucięty u dołu menu`).toBeLessThanOrEqual(wymiary.dolMenu);
+			expect(wymiary.dolLinku, `${stan}: ostatni link poza oknem`).toBeLessThanOrEqual(wymiary.dolOkna);
+
+			await przycisk.click();
+			await expect(menu).toBeHidden();
+		};
+
+		await expect.poll(() => wysokoscPaska(page)).toBe(96);
+		await sprawdzMenu('duży pasek', 96);
+
+		await page.evaluate(() => window.scrollTo(0, 400));
+		await expect.poll(() => wysokoscPaska(page)).toBe(60);
+		await sprawdzMenu('zwinięty pasek', 60);
+	});
+
 	test('stuknięcie obok menu zamyka je, a przyciemnione tło znika', async ({ page }) => {
 		const przycisk = page.getByRole('button', { name: 'Menu', exact: true });
 		const menu = page.locator('#menu-mobilne');
@@ -210,6 +275,15 @@ test.describe('nagłówek na komputerze', () => {
 		await page.evaluate(() => window.scrollTo(0, 400));
 		await expect.poll(() => naglowek.evaluate((el) => el.getBoundingClientRect().top)).toBe(0);
 	});
+
+	test('link do bieżącej strony w menu przyjmuje kliknięcia', async ({ page }) => {
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await page.goto('/galeria/');
+
+		const aktywny = page.getByRole('navigation', { name: 'Główna nawigacja' }).locator('a[aria-current="page"]');
+		// trial: sprawdza, czy kliknięcie doszłoby do linku (np. nie blokuje go pointer-events), ale go nie wykonuje.
+		await aktywny.click({ trial: true, timeout: 5_000 });
+	});
 });
 
 // Bez JavaScriptu hamburger nic by nie otworzył, więc jest schowany (noscript:hidden w Header.astro);
@@ -295,6 +369,7 @@ test.describe('nagłówek: aria-current', () => {
 });
 
 // Stopka: link do bieżącej strony ma aria-current="page", tak jak w nagłówku — reszta linków nie.
+// Ten sam link jest też podkreślony (widać, gdzie się jest), a pozostałe nie.
 test.describe('stopka: aria-current', () => {
 	for (const [adres, nazwa] of [
 		['/galeria/', 'Galeria'],
@@ -307,6 +382,11 @@ test.describe('stopka: aria-current', () => {
 			const stopka = page.getByRole('contentinfo');
 			await expect(stopka.getByRole('link', { name: nazwa, exact: true })).toHaveAttribute('aria-current', 'page');
 			await expect(stopka.locator('a[aria-current="page"]')).toHaveCount(1);
+			await expect(stopka.getByRole('link', { name: nazwa, exact: true })).toHaveCSS('text-decoration-line', 'underline');
+
+			const pozostale = await stopka.locator('a:not([aria-current])').all();
+			expect(pozostale.length, 'W stopce mają być też linki do innych stron').toBeGreaterThan(0);
+			for (const link of pozostale) await expect(link).toHaveCSS('text-decoration-line', 'none');
 		});
 	}
 

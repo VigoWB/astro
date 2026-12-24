@@ -52,7 +52,10 @@ const cfBeaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN;
 		<link rel="preload" href="/fonts/noto-sans-polskie-znaki.woff2" as="font" type="font/woff2" crossorigin />
 		<SEO title={title} description={description} canonicalURL={canonicalURL} bezIndeksowania={bezIndeksowania} />
 		<Schema zdjecia={zdjecia} breadcrumbs={breadcrumbs} />
+		{/* SVG dla nowych przeglądarek, PNG dla tych, które ikon SVG nie znają (Safari przed wersją 26). `sizes` musi
+		    zostać: bez niego Chrome pobiera PNG dodatkowo. */}
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<link rel="apple-touch-icon" href="/icon-192.png" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />

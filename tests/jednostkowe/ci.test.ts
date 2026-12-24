@@ -14,7 +14,9 @@ import { describe, expect, test, vi } from "vitest";
 // b) w ci.yml nie ma `continue-on-error` (krok z nim jest zielony mimo błędu),
 // c) progi wydajności i dostępności w lighthouserc.json nie są obniżone ani zamienione na ostrzeżenia,
 // d) skrypty sprawdzania i testów w package.json nie gubią żadnego etapu,
-// e) vitest.config.ts sprząta po każdym teście (inaczej atrapa z jednego testu przechodzi do następnych).
+// e) vitest.config.ts sprząta po każdym teście (inaczej atrapa z jednego testu przechodzi do następnych),
+// f) jedyny warunek w ci.yml to `if: always()` — każdy inny po cichu pomija krok albo etap,
+// g) etap „wynik” ma dokładnie te kroki, które blokują scalenie po nieudanym etapie.
 
 const SCIEZKA_CI = ".github/workflows/ci.yml";
 const ETAP_KONCOWY = "wynik";
@@ -69,20 +71,37 @@ function podzielNaEtapy(tekst: string): Etap[] {
 }
 
 /**
- * Całe wartości pól `run:` w etapie, bez komentarza z tej samej linii. Wartość, która ciągnie się w głębiej wciętych
- * liniach, jest doklejana — inaczej dopisek w następnej linii (np. `--project=chromium`) zostałby niezauważony.
+ * Dalsze linie wartości pola z linii `indeks`: wcięte głębiej niż jego klucz (puste i same komentarze są pomijane).
+ * YAML dokleja je do wartości, więc bez nich dopisek w następnej linii zostałby niezauważony.
  */
+function dalszeLinie(linie: string[], indeks: number, kolumnaKlucza: number): string[] {
+	const dalsze: string[] = [];
+	for (const nastepna of linie.slice(indeks + 1)) {
+		if (/^\s*(#.*)?$/.test(nastepna)) continue;
+		if (nastepna.search(/\S/) <= kolumnaKlucza) break;
+		dalsze.push(nastepna.trim());
+	}
+	return dalsze;
+}
+
+/** Całe wartości pól `run:` w etapie, bez komentarza z tej samej linii (np. z dopisanym niżej `--project=chromium`). */
 function poleceniaEtapu(linie: string[]): string[] {
 	return linie.flatMap((linia, numer) => {
 		const pole = linia.match(/^(\s*(?:- )?)run:(.*)$/);
 		if (!pole) return [];
-		const wartosc = [bezKomentarza(pole[2])];
-		for (const nastepna of linie.slice(numer + 1)) {
-			if (/^\s*(#.*)?$/.test(nastepna)) continue;
-			if (nastepna.search(/\S/) <= pole[1].length) break;
-			wartosc.push(nastepna.trim());
-		}
-		return [wartosc.join(" ")];
+		return [[bezKomentarza(pole[2]), ...dalszeLinie(linie, numer, pole[1].length)].join(" ")];
+	});
+}
+
+/** Warunki `if:` z całego ci.yml (etapów i kroków): numer linii i całe pole, bez komentarza z tej samej linii. */
+function warunkiIf(tekst: string): { numer: number; warunek: string }[] {
+	const linie = tekst.split(/\r?\n/);
+	return linie.flatMap((linia, indeks) => {
+		if (/^\s*#/.test(linia)) return [];
+		const pole = bezKomentarza(linia).replace(/^-\s+/, "");
+		if (!/^["']?if["']?\s*:/.test(pole)) return [];
+		const calosc = [pole, ...dalszeLinie(linie, indeks, linia.search(/[^\s-]/))].join(" ");
+		return [{ numer: indeks + 1, warunek: calosc }];
 	});
 }
 
@@ -201,6 +220,23 @@ const POLECENIA_ETAPOW: Record<string, string[]> = {
 	build: ["npm run build", "npx lhci autorun"],
 };
 
+// Kroki etapu „wynik” co do znaku: od nich zależy, czy nieudany etap zablokuje scalenie. Zwykłe teksty, nie szablony
+// z grawisami, bo `${{` w szablonie JS próbowałoby wstawić wartość.
+const KROKI_WYNIKU = [
+	"    steps:",
+	"      - name: Sprawdzenie wszystkich etapów",
+	"        env:",
+	"          WYNIKI: ${{ join(needs.*.result, ' ') }}",
+	"        run: |",
+	'          echo "Wyniki etapów: $WYNIKI"',
+	"          for wynik in $WYNIKI; do",
+	'            if [ "$wynik" != "success" ]; then',
+	'              echo "::error::Co najmniej jeden etap CI nie przeszedł — szczegóły w etapie oznaczonym na czerwono."',
+	"              exit 1",
+	"            fi",
+	"          done",
+];
+
 describe(`${SCIEZKA_CI}: etapy naprawdę sprawdzają`, () => {
 	test("każdy etap uruchamia swoje polecenia w całości, bez dopisków", () => {
 		const etapy = podzielNaEtapy(czytajPlik(SCIEZKA_CI));
@@ -221,6 +257,52 @@ describe(`${SCIEZKA_CI}: etapy naprawdę sprawdzają`, () => {
 			.map(bezKomentarza)
 			.filter((linia) => /\bcontinue-on-error["']?\s*:/.test(linia));
 		expect(linie, `${SCIEZKA_CI}: krok albo etap z „continue-on-error” jest zielony mimo błędu — usuń ten klucz`).toEqual([]);
+	});
+
+	test("jedyny warunek w ci.yml to `if: always()`", () => {
+		const warunki = warunkiIf(czytajPlik(SCIEZKA_CI));
+		expect(
+			warunki.length,
+			`${SCIEZKA_CI}: nie znalazłem żadnego warunku „if:”, a etap „${ETAP_KONCOWY}” ma mieć „if: always()” — test czyta plik inaczej, niż wygląda`
+		).toBeGreaterThan(0);
+		const inne = warunki
+			.filter(({ warunek }) => warunek !== "if: always()")
+			.map(
+				({ numer, warunek }) =>
+					`Linia ${numer}: „${warunek}” — inny warunek niż „if: always()” po cichu pomija krok albo etap (dozwolony jest tylko ten zapis, bez „\${{ }}”).`
+			);
+		expect(inne, `${SCIEZKA_CI}:\n${inne.join("\n")}`).toEqual([]);
+	});
+
+	test("warunek ciągnący się w następnych liniach czytany jest w całości (próbka)", () => {
+		const probka = [
+			"    if: always()",
+			"    steps:",
+			"      - if: always()   # komentarz",
+			"        run: a",
+			"      - name: B",
+			"        if: always()",
+			"",
+			"          && github.event_name == 'push'",
+			"        run: b",
+		].join("\n");
+		expect(warunkiIf(probka).map(({ warunek }) => warunek)).toEqual([
+			"if: always()",
+			"if: always()",
+			"if: always() && github.event_name == 'push'",
+		]);
+	});
+
+	test("etap „wynik” ma dokładnie te kroki, które blokują scalenie po nieudanym etapie", () => {
+		const linie = podzielNaEtapy(czytajPlik(SCIEZKA_CI)).find((etap) => etap.nazwa === ETAP_KONCOWY)?.linie ?? [];
+		const poczatek = linie.findIndex((linia) => linia.trimEnd() === "    steps:");
+		const kroki = (poczatek === -1 ? [] : linie.slice(poczatek))
+			.filter((linia) => !/^\s*(#.*)?$/.test(linia))
+			.map((linia) => linia.trimEnd());
+		expect(
+			kroki,
+			`${SCIEZKA_CI}: kroki etapu „${ETAP_KONCOWY}” są inne niż KROKI_WYNIKU w tym teście. Od nich zależy, czy nieudany etap zablokuje scalenie — świadoma zmiana etapu to też zmiana w teście.`
+		).toEqual(KROKI_WYNIKU);
 	});
 
 	test("polecenie ciągnące się w następnych liniach czytane jest w całości (próbka)", () => {

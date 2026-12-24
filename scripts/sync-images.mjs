@@ -4,7 +4,7 @@
  *
  * Skanuje folder images/ w poszukiwaniu nowych zdjęć JPG: bierze każdy JPG z "EDYCJA_" w nazwie
  * (np. listopad_26_EDYCJA_IMG_1234.jpg, wrzesien_26_EDYCJA_DSC7062.jpg) albo z numerem "DSC"
- * (dawny sposób: DSC_1234.jpg), bez "przed_" — parę "przed" znajduje po nazwie,
+ * (dawny sposób: DSC_1234.jpg), poza plikami "przed" — te dobiera po nazwie,
  * patrz nazwaWersjiPrzed(). Niczego nie pomija po cichu: pliki w innych formatach niż JPG
  * (PNG, HEIC, TIFF, WebP) i JPG bez "EDYCJA_" ani numeru DSC pomija z ostrzeżeniem, a gdy zdjęcie
  * nie ma pliku "przed" (zwykle to literówka w nazwie), pyta, czy dodać je bez "przed" — pytanie
@@ -68,6 +68,9 @@ import {
   rozbijNaNumery,
   zdjeciaTracaceWyroznienie,
   zdjeciaTracaceZnacznik,
+  LIMIT_WYROZNIONYCH,
+  PORCJA_GALERII,
+  ostrzezenieOLimicieWyroznionych,
   wymiaryZMetadanych,
   POLA_EXIF_DO_BAZY,
   ostrzezenieOdczytuExif,
@@ -288,8 +291,9 @@ async function sprawdzWymiary(db, pominPlik = null) {
 
 // --- Terminal: pytania ---
 // Uwaga: używamy JEDNEGO wspólnego interfejsu readline na cały czas działania
-// skryptu (tworzenie nowego interfejsu przy każdym pytaniu psuje odczyt danych
-// z potoku/stdin po pierwszym zamknięciu).
+// skryptu (nowy przy każdym pytaniu zamykałby wejście po pierwszej odpowiedzi).
+// Odpowiedzi trzeba wpisywać w terminalu: z potoku (echo … | npm run sync-images)
+// działa najwyżej pierwsza, bo linie, które przyjdą, gdy skrypt o nic nie pyta, przepadają.
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
 let przerwano = false;
@@ -784,7 +788,7 @@ async function zarzadzajWyroznieniami(db) {
   });
 
   const numeryWyroznionych = wszystkie.flatMap((w, i) => (w.wyroznione ? [i + 1] : []));
-  console.log('\n   Sekcja "Wybrane prace" na stronie głównej pokazuje zdjęcia oznaczone jako wyróżnione (3–6 par).');
+  console.log(`\n   Sekcja "Wybrane prace" na stronie głównej pokazuje zdjęcia oznaczone jako wyróżnione (najlepiej 3–${LIMIT_WYROZNIONYCH}, zdjęcie z pierwszego ekranu się nie liczy).`);
   console.log(`   Wyróżnione teraz: ${numeryWyroznionych.length > 0 ? numeryWyroznionych.join(', ') : 'żadne'}.`);
   console.log('   Wpisz numery WSZYSTKICH zdjęć, które mają być wyróżnione — nowa lista zastąpi obecną.');
   const wejscieWyroznione = await zapytaj(
@@ -831,6 +835,7 @@ async function zarzadzajWyroznieniami(db) {
 
   if (wejscieSuwak === '0') {
     db.prepare('UPDATE zdjecia SET para_suwaka = 0').run();
+    await eksportujJson(db); // zapis od razu, tak samo jak przy wyróżnionych
     console.log('   ✅ Suwak wyłączony — strona główna pokaże zastępcze zdjęcie z przełącznikiem "Pokaż przed".');
   } else if (wejscieSuwak) {
     const numery = rozbijNaNumery(wejscieSuwak, wszystkie.length);
@@ -843,12 +848,13 @@ async function zarzadzajWyroznieniami(db) {
       }
       db.prepare('UPDATE zdjecia SET para_suwaka = 0').run();
       db.prepare('UPDATE zdjecia SET para_suwaka = 1 WHERE id = ?').run(wybrane.id);
+      await eksportujJson(db); // zapis od razu, tak samo jak przy wyróżnionych
       console.log(`   ✅ Para do suwaka: ${wybrane.nazwa_pliku}.`);
     }
   }
 
   const numeryNajlepszych = wszystkie.flatMap((w, i) => (w.najlepsze ? [i + 1] : []));
-  console.log('\n   Najlepsze zdjęcia stoją na górze strony Galeria: przy każdym wdrożeniu 8 losowych z nich, pod nimi reszta galerii.');
+  console.log(`\n   Najlepsze zdjęcia stoją na górze strony Galeria: przy każdym wdrożeniu ${PORCJA_GALERII} losowych z nich, pod nimi reszta galerii.`);
   console.log(`   Najlepsze teraz: ${numeryNajlepszych.length > 0 ? numeryNajlepszych.join(', ') : 'żadne'}.`);
   console.log('   Wpisz numery WSZYSTKICH najlepszych zdjęć — nowa lista zastąpi obecną.');
   const wejscieNajlepsze = await zapytaj(
@@ -886,6 +892,9 @@ async function zarzadzajWyroznieniami(db) {
       }
     }
   }
+
+  const poZmianach = db.prepare('SELECT nazwa_pliku_przed, wyroznione, para_suwaka FROM zdjecia ORDER BY nazwa_pliku').all();
+  for (const linia of ostrzezenieOLimicieWyroznionych(poZmianach)) console.warn(linia);
 
   console.log('');
 }

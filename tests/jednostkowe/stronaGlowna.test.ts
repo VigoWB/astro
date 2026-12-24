@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { ostrzezenieOLimicieWyroznionych } from "../../scripts/sync-images-funkcje.mjs";
 import type { Zdjecie } from "../../src/lib/galeria";
 import { proporcjeZgodne, wybierzBohatera, wybierzWyroznione } from "../../src/lib/stronaGlowna";
 
@@ -375,5 +376,46 @@ describe("wybierzWyroznione", () => {
 
 		expect(nazwy(wynik)).toEqual(["z2"]);
 		expect(ostrzezenia).not.toHaveBeenCalled();
+	});
+});
+
+// `sync-images -- --wyroznij` ostrzega o limicie własną funkcją (skrypt nie importuje plików z src/lib/), więc musi
+// liczyć tak samo jak strona: do limitu nie wchodzi zdjęcie z pierwszego ekranu, wybrane jak w wybierzBohatera().
+describe("limit wyróżnionych: skrypt i strona liczą tak samo", () => {
+	const PRZED = { szerokosc: 1500, wysokosc: 1000 };
+	const odDo = (i: number, od: number, doNumeru: number) => i >= od && i <= doNumeru;
+	const liczbaZOstrzezenia = (linie: string[]) => {
+		const trafienie = linie.map((linia) => linia.match(/wyróżnionych zdjęć jest (\d+)/i)).find(Boolean);
+		return trafienie ? Number(trafienie[1]) : null;
+	};
+
+	// Ostatnia kolumna: liczba w ostrzeżeniu, null = bez ostrzeżenia.
+	test.each<[string, (i: number) => Opcje, number | null]>([
+		["wyróżnione 1–6, para do suwaka 0", (i) => ({ przed: PRZED, wyroznione: odDo(i, 1, 6), paraSuwaka: i === 0 }), null],
+		["wyróżnione 1–7, para 0", (i) => ({ przed: PRZED, wyroznione: odDo(i, 1, 7), paraSuwaka: i === 0 }), 7],
+		["wyróżnione 0–6, para 0", (i) => ({ przed: PRZED, wyroznione: odDo(i, 0, 6), paraSuwaka: i === 0 }), null],
+		["wyróżnione 0–7, para 0", (i) => ({ przed: PRZED, wyroznione: odDo(i, 0, 7), paraSuwaka: i === 0 }), 7],
+		["wyróżnione 1–7, bez pary", (i) => ({ przed: PRZED, wyroznione: odDo(i, 1, 7) }), null],
+		["wyróżnione 1–8, bez pary", (i) => ({ przed: PRZED, wyroznione: odDo(i, 1, 8) }), 7],
+		["wyróżnione 1–7, bez pary, „przed” ma tylko zdjęcie 0", (i) => ({ przed: i === 0 ? PRZED : undefined, wyroznione: odDo(i, 1, 7) }), 7],
+		["wyróżnione 1–7, bez pary, nikt nie ma „przed”", (i) => ({ wyroznione: odDo(i, 1, 7) }), null],
+	])("%s", (_opis, opcje, oczekiwana) => {
+		const ostrzezenia = podgladOstrzezen();
+		const zdjecia = lista(9, opcje);
+
+		const bohater = wybierzBohatera(zdjecia);
+		wybierzWyroznione(zdjecia, bohater?.zdjecie);
+		// Bez pary strona wypisuje jeszcze ostrzeżenie o zdjęciu zastępczym — liczy się tylko to o limicie.
+		const naStronie = liczbaZOstrzezenia(ostrzezenia.mock.calls.map(([tekst]) => String(tekst)));
+
+		const wiersze = zdjecia.map((z) => ({
+			nazwa_pliku_przed: z.lightbox.przed ? "przed.jpg" : null,
+			wyroznione: z.wyroznione ? 1 : 0,
+			para_suwaka: z.paraSuwaka ? 1 : 0,
+		}));
+		const zeSkryptu = liczbaZOstrzezenia(ostrzezenieOLimicieWyroznionych(wiersze));
+
+		expect(naStronie, "ostrzeżenie strony (src/lib/stronaGlowna.ts)").toBe(oczekiwana);
+		expect(zeSkryptu, "ostrzeżenie skryptu (scripts/sync-images-funkcje.mjs)").toBe(oczekiwana);
 	});
 });

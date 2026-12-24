@@ -187,6 +187,12 @@ export function plikWFolderze(nazwa, pliki) {
   return pliki.find((plik) => takaSamaNazwa(plik, nazwa)) ?? pliki.find((plik) => dlaPorownania(plik) === wzor) ?? null;
 }
 
+// Czy to plik "przed". Liczy się miejsce "przed_": na początku nazwy, tuż przed numerem DSC, za "EDYCJA_" albo
+// gdziekolwiek w nazwie bez "EDYCJA_" — takie nazwy tworzy nazwyWersjiPrzed(). W innym miejscu przed "EDYCJA_"
+// to opis zdjęcia "po", np. sesja_przed_slubem_EDYCJA_DSC1.jpg.
+const czyPlikPrzed = (nazwa) =>
+  /^przed_|przed_DSC_?\d/i.test(nazwa) || /przed_/i.test(nazwa.replace(/^.*EDYCJA_/i, ''));
+
 // Do R2 wysyłamy tylko JPG: tylko ten format umiemy wyczyścić bez ponownej kompresji
 // (wyczyscExifDoR2 niżej). Jedna reguła dla wyboru plików, czyszczenia i --podmien.
 /**
@@ -207,15 +213,15 @@ const FORMATY_INNE_NIZ_JPG = /\.(png|heic|heif|tiff?|webp)$/i;
  * i pliki w innych formatach niż JPG.
  * @param {string[]} pliki wszystkie nazwy plików z images/
  * @returns {{ zdjecia: string[], kandydaci: string[], bezOznaczenia: string[], pominiete: string[] }}
- *   zdjecia — JPG bez plików ukrytych; kandydaci — JPG bez "przed_", z "EDYCJA_" albo numerem DSC
- *   w nazwie, posortowani; bezOznaczenia — JPG bez "przed_", który nie ma ani "EDYCJA_", ani numeru
+ *   zdjecia — JPG bez plików ukrytych; kandydaci — JPG poza plikami "przed", z "EDYCJA_" albo numerem DSC
+ *   w nazwie, posortowani; bezOznaczenia — JPG poza plikami "przed", który nie ma ani "EDYCJA_", ani numeru
  *   DSC (zwykle literówka w nazwie), posortowane; pominiete — PNG, HEIC, HEIF, TIFF i WebP, posortowane
  */
 export function wybierzZdjecia(pliki) {
   // Pliki ukryte (np. "._DSC_1234.jpg", które macOS zostawia na pendrive'ach) to nie zdjęcia.
   const widoczne = pliki.filter((f) => !f.startsWith('.'));
   const zdjecia = widoczne.filter((f) => czyJpg(f));
-  const bezPrzed = zdjecia.filter((f) => !/przed_/i.test(f));
+  const bezPrzed = zdjecia.filter((f) => !czyPlikPrzed(f));
   // "EDYCJA_" (obecny sposób, także zdjęcia z telefonu: IMG_1234, i z Fuji: DSCF1234) albo numer DSC
   // (dawny sposób: DSC_1234.jpg).
   const maOznaczenie = (f) => /EDYCJA_/i.test(f) || /DSC_?\d/i.test(f);
@@ -315,10 +321,12 @@ export function plikiPrzedBezPary(zdjecia, nazwyPo) {
   const oczekiwane = new Set(nazwyPo.flatMap((n) => nazwyWersjiPrzed(n)).map(dlaPorownania));
   const wynik = [];
   for (const plik of zdjecia) {
-    if (/przed_/i.test(plik) && !oczekiwane.has(dlaPorownania(plik))) {
-      // Podpowiedź: dawny sposób ("przed_" na początku albo obok "EDYCJA_") — "po" to nazwa
-      // bez "przed_"; obecny — "EDYCJA_" w miejscu "PRZED_".
-      const pasujacePo = /^przed_|EDYCJA_/i.test(plik) ? plik.replace(/przed_/i, '') : plik.replace(/przed_/i, 'EDYCJA_');
+    if (czyPlikPrzed(plik) && !oczekiwane.has(dlaPorownania(plik))) {
+      // Podpowiedź: dawny sposób ("przed_" na początku albo "EDYCJA_" w nazwie) — "po" to nazwa bez tego "przed_"; obecny —
+      // "EDYCJA_" w miejscu "PRZED_". Poza początkiem nazwy liczy się ostatnie "przed_": wcześniejsze to opis.
+      const pasujacePo = /^przed_/i.test(plik)
+        ? plik.replace(/^przed_/i, '')
+        : plik.replace(/przed_(?!.*przed_)/i, /EDYCJA_/i.test(plik) ? '' : 'EDYCJA_');
       wynik.push({ plik, pasujacePo });
     }
   }
@@ -437,6 +445,34 @@ export function zdjeciaTracaceZnacznik(wszystkie, numery, pole) {
  */
 export function zdjeciaTracaceWyroznienie(wszystkie, numery) {
   return zdjeciaTracaceZnacznik(wszystkie, numery, 'wyroznione');
+}
+
+// Liczby ze strony, które skrypt podaje w pytaniach --wyroznij. Stoją tu drugi raz, bo skrypt nie importuje plików z src/lib/.
+// Zgodności z LIMIT_WYROZNIONYCH (src/lib/stronaGlowna.ts) i PORCJA_GALERII (src/lib/kolejnoscGalerii.ts) pilnuje test.
+export const LIMIT_WYROZNIONYCH = 6;
+export const PORCJA_GALERII = 8;
+
+// Zdjęcie z pierwszego ekranu nie wraca w "Wybranych pracach", więc nie liczy się do limitu. To para do suwaka,
+// a bez niej zdjęcie zastępcze — zwykle jedno z wyróżnionych. Kolejność wyboru jak w wybierzBohatera()
+// (src/lib/stronaGlowna.ts), zgodności pilnuje test.
+/**
+ * Ostrzeżenie, gdy wyróżnionych zdjęć jest więcej, niż pokazuje sekcja "Wybrane prace".
+ * @param {{ nazwa_pliku_przed: string | null, wyroznione: unknown, para_suwaka: unknown }[]} wiersze zdjęcia z bazy,
+ *   w kolejności z galeria.json
+ * @returns {string[]} linie do wypisania; pusta lista, gdy wszystkie się mieszczą
+ */
+export function ostrzezenieOLimicieWyroznionych(wiersze) {
+  const naPierwszymEkranie =
+    wiersze.find((w) => w.para_suwaka) ??
+    wiersze.find((w) => w.wyroznione && w.nazwa_pliku_przed) ??
+    wiersze.find((w) => w.nazwa_pliku_przed) ??
+    wiersze.find((w) => w.wyroznione);
+  const ile = wiersze.filter((w) => w.wyroznione && w !== naPierwszymEkranie).length;
+  if (ile <= LIMIT_WYROZNIONYCH) return [];
+  return [
+    `   ⚠️  Wyróżnionych zdjęć jest ${ile} (bez zdjęcia z pierwszego ekranu), a w "Wybranych pracach" mieści się ${LIMIT_WYROZNIONYCH}.`,
+    `   Strona pokaże z nich pierwsze ${LIMIT_WYROZNIONYCH} w kolejności z listy wyżej, reszty nie. Żeby wybrać inne, uruchom --wyroznij jeszcze raz i wpisz mniej numerów.`,
+  ];
 }
 
 // --- Dane z aparatu (EXIF) ---

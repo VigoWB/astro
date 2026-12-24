@@ -53,7 +53,13 @@ function adresZKlucza(klucz: string): string {
 // wgrywa wersję ze znakiem wodnym. Musi być zgodne z kluczZnak()
 // w scripts/sync-images-funkcje.mjs — pilnuje tego test w tests/integracyjne/galeria.test.ts (eksport tylko dla testu). Miniatury (Karta.astro) zostają na czystym oryginale,
 // znak dostają tylko wersje do lightboksa i duże porównanie "przed/po" na stronie głównej.
+// Klucz spoza "zdjecia/" zostałby bez zmian, więc zamiast kopii ze znakiem szedłby czysty oryginał — stąd błąd.
 export function kluczZnak(klucz: string): string {
+	if (!klucz.startsWith("zdjecia/")) {
+		throw new Error(
+			`galeria: nieoczekiwany klucz R2 "${klucz}" (powinien zaczynać się od "zdjecia/") — przerywam build, żeby nie wypuścić zdjęć bez znaku wodnego.`
+		);
+	}
 	return klucz.replace(/^zdjecia\//, "znak/");
 }
 
@@ -155,12 +161,15 @@ async function adresZWersjaWR2(adres: string): Promise<string | null> {
 // Adres kopii ze znakiem wodnym (znak/… w R2) dla klucza „po” albo „przed”. Brak tej kopii (404) przerywa build tak samo
 // jak awaria R2: inaczej w podglądzie, w danych dla Google i w sitemapie byłby czysty oryginał. sync-images zapisuje
 // zdjęcie dopiero po wgraniu obu wersji, więc brak kopii to coś do naprawienia w R2, a nie zwykły stan.
-async function adresZeZnakiem(klucz: string, nazwaPliku: string): Promise<string> {
+// Wyjątek: po --usun pliku nie ma w R2 od razu, a galeria.json na main zmienia się dopiero po scaleniu PR-a
+// ze zdjęciami — stąd dwie rady w komunikacie.
+async function adresZeZnakiem(klucz: string, nazwaPliku: string, wersja: "po" | "przed"): Promise<string> {
 	const adres = adresZKlucza(kluczZnak(klucz));
 	const adresZWersja = await adresZWersjaWR2(adres);
 	if (!adresZWersja) {
+		const plik = klucz.replace(/^zdjecia\//, "");
 		throw new Error(
-			`galeria: w R2 nie ma kopii ze znakiem wodnym dla ${nazwaPliku} (${adres}) — przerywam build, żeby nie wypuścić zdjęć bez znaku wodnego. Uzupełnij: npm run sync-images -- --podmien ${nazwaPliku}.`
+			`galeria: w R2 nie ma kopii ze znakiem wodnym pliku „${wersja}” dla ${nazwaPliku} (${adres}) — przerywam build, żeby nie wypuścić zdjęć bez znaku wodnego. Jeśli to zdjęcie zostało właśnie usunięte (--usun): scal PR ze zdjęciami i nie uruchamiaj --podmien, bo wgrałoby je z powrotem do publicznego R2. W innym przypadku: włóż ${plik} do images/ i uruchom npm run sync-images -- --podmien ${nazwaPliku}`
 		);
 	}
 	return adresZWersja;
@@ -215,8 +224,10 @@ async function zbudujListeZdjec(): Promise<Zdjecie[]> {
 			return {
 				po: { src: adresPoZWersja, width: z.szerokosc!, height: z.wysokosc! },
 				lightbox: {
-					po: await wersjaDoLightboxa(await adresZeZnakiem(z.klucz!, z.nazwaPliku), z.szerokosc!, z.wysokosc!),
-					przed: z.kluczPrzed ? await wersjaPrzed(await adresZeZnakiem(z.kluczPrzed, z.nazwaPliku), z.nazwaPliku) : undefined,
+					po: await wersjaDoLightboxa(await adresZeZnakiem(z.klucz!, z.nazwaPliku, "po"), z.szerokosc!, z.wysokosc!),
+					przed: z.kluczPrzed
+						? await wersjaPrzed(await adresZeZnakiem(z.kluczPrzed, z.nazwaPliku, "przed"), z.nazwaPliku)
+						: undefined,
 				},
 				opis: z.opis,
 				kategoria: z.kategorie,

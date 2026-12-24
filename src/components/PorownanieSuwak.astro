@@ -115,6 +115,7 @@ const altPrzed = opis ? `${opis} — przed retuszem` : "Zdjęcie przed retuszem"
 			aria-hidden={pokazSuwak ? "true" : undefined}
 			draggable="false"
 			loading="eager"
+			fetchpriority={pokazSuwak ? undefined : "low"}
 			class:list={[
 				"absolute inset-0 h-full w-full select-none",
 				{

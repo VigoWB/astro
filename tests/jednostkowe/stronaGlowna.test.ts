@@ -255,16 +255,40 @@ describe("wybierzWyroznione", () => {
 		const wynik = wybierzWyroznione(zdjecia);
 
 		expect(nazwy(wynik)).toEqual(["z0", "z1", "z2", "z3", "z4", "z5"]);
-		expect(ostrzezenia).not.toHaveBeenCalled();
+		expect(ostrzezenia).toHaveBeenCalledTimes(1);
+		expect(ostrzezenia.mock.calls[0][0]).toBe(
+			'index: wyróżnionych zdjęć jest 8 (bez zdjęcia z pierwszego ekranu), a w „Wybranych pracach” mieści się 6 — pokazano pierwsze 6 w kolejności z galeria.json (npm run sync-images -- --wyroznij, żeby wybrać właściwe).'
+		);
 	});
 
 	test("pominięte (bohater) jest wyróżnione → nie ma go w wyniku, a wynik dalej ma 6 zdjęć", () => {
+		const ostrzezenia = podgladOstrzezen();
 		const zdjecia = lista(8, () => ({ wyroznione: true }));
 
 		const wynik = wybierzWyroznione(zdjecia, zdjecia[0]);
 
 		expect(wynik).not.toContain(zdjecia[0]);
 		expect(nazwy(wynik)).toEqual(["z1", "z2", "z3", "z4", "z5", "z6"]);
+		// Liczba w ostrzeżeniu to wyróżnione bez zdjęcia z pierwszego ekranu (8 − 1).
+		expect(ostrzezenia).toHaveBeenCalledTimes(1);
+		expect(ostrzezenia.mock.calls[0][0]).toContain("wyróżnionych zdjęć jest 7 ");
+	});
+
+	test("dokładnie 6 wyróżnionych (także 7, z których jedno stoi na pierwszym ekranie) → 6 zdjęć, bez ostrzeżeń", () => {
+		const ostrzezenia = podgladOstrzezen();
+		const szesc = lista(6, () => ({ wyroznione: true }));
+		const siedem = lista(7, () => ({ wyroznione: true }));
+
+		expect(nazwy(wybierzWyroznione(szesc))).toEqual(["z0", "z1", "z2", "z3", "z4", "z5"]);
+		expect(nazwy(wybierzWyroznione(siedem, siedem[0]))).toEqual(["z1", "z2", "z3", "z4", "z5", "z6"]);
+		expect(ostrzezenia).not.toHaveBeenCalled();
+	});
+
+	test("pusta lista → [], bez ostrzeżeń", () => {
+		const ostrzezenia = podgladOstrzezen();
+
+		expect(wybierzWyroznione([])).toEqual([]);
+		expect(ostrzezenia).not.toHaveBeenCalled();
 	});
 
 	test("bez pominiętego (undefined) → zwraca wyróżnione, bez ostrzeżeń", () => {

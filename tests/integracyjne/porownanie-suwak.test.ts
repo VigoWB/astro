@@ -191,6 +191,20 @@ describe("PorownanieSuwak.astro: struktura HTML w obu trybach", () => {
 		expect(klasy(przed)).toContain("hidden");
 	});
 
+	// „Przed” w trybie przełącznika jest schowane do kliknięcia, więc ma niski priorytet i nie konkuruje z „po” (LCP).
+	// W trybie suwaka widać je od razu — bez tego atrybutu.
+	test.each([
+		["suwaka", "bez fetchpriority", true, null],
+		["przełącznika", "z fetchpriority low", false, "low"],
+	])("tryb %s: „po” ma fetchpriority high, a „przed” jest %s", async (_nazwa, _opis, trybSuwaka, priorytetPrzed) => {
+		const html = await wyrenderuj(trybSuwaka);
+
+		expect(wartosc(zdjeciePo(html)!, "fetchpriority")).toBe("high");
+		const przed = jedenZAtrybutem(html, "data-porownanie-przed");
+		expect(maAtrybut(przed, "fetchpriority")).toBe(priorytetPrzed !== null);
+		expect(wartosc(przed, "fetchpriority")).toBe(priorytetPrzed);
+	});
+
 	// Skrypt przełącznika dokłada zasłoniętemu „po” aria-hidden po tym atrybucie. Samego przełączania nie sprawdza
 	// żaden test w przeglądarce (build testowy ma zawsze parę do suwaka), więc tu pilnujemy tylko stanu początkowego.
 	test.each([

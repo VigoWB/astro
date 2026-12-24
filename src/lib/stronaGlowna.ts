@@ -69,6 +69,8 @@ export function wybierzBohatera(lista: Zdjecie[]): { zdjecie: Zdjecie; trybSuwak
 export const LIMIT_WYROZNIONYCH = 6;
 
 export function wybierzWyroznione(lista: Zdjecie[], pominiete?: Zdjecie): Zdjecie[] {
+	if (lista.length === 0) return [];
+
 	// Zastępstwo tylko wtedy, gdy NIKT nie jest wyróżniony (sprawdzamy przed odjęciem bohatera).
 	// Gdy jedyne wyróżnione zdjęcie stoi już na pierwszym ekranie, sekcja zostaje pusta (index.astro
 	// ją wtedy ukrywa) — lepsze to niż zdjęcia, których Wiktor nie wybrał.
@@ -83,6 +85,11 @@ export function wybierzWyroznione(lista: Zdjecie[], pominiete?: Zdjecie): Zdjeci
 	if (wynik.length === 0) {
 		console.warn(
 			'index: jedyne zdjęcie z "wyroznione" stoi już na pierwszym ekranie (suwak albo „Pokaż przed”) — sekcja „Wybrane prace” jest ukryta (npm run sync-images -- --wyroznij, żeby wyróżnić więcej zdjęć).'
+		);
+	}
+	if (wynik.length > LIMIT_WYROZNIONYCH) {
+		console.warn(
+			`index: wyróżnionych zdjęć jest ${wynik.length} (bez zdjęcia z pierwszego ekranu), a w „Wybranych pracach” mieści się ${LIMIT_WYROZNIONYCH} — pokazano pierwsze ${LIMIT_WYROZNIONYCH} w kolejności z galeria.json (npm run sync-images -- --wyroznij, żeby wybrać właściwe).`
 		);
 	}
 	return wynik.slice(0, LIMIT_WYROZNIONYCH);

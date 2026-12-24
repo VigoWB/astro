@@ -45,6 +45,9 @@ describe("oczyscOpis", () => {
 	// Znaki niewidoczne (wąska lista z src/lib/zapytanie.ts): znikają, a nie zamieniają się na spację.
 	// Zapisane jako \u…, bo w kodzie źródłowym byłyby niewidoczne.
 	const ZNAKI_DO_USUNIECIA: [string, string][] = [
+		["\u034F", "łącznik grafemów"],
+		["\u061C", "arabski znacznik kierunku"],
+		["\u180E", "mongolski separator samogłosek"],
 		["\u200B", "spacja zerowej szerokości"],
 		["\u200E", "znacznik kierunku lewo-prawo (początek zakresu U+200E–U+200F)"],
 		["\u200F", "znacznik kierunku prawo-lewo (koniec zakresu)"],
@@ -56,6 +59,8 @@ describe("oczyscOpis", () => {
 		["\u2064", "niewidoczny plus (koniec zakresu)"],
 		["\u2066", "izolacja kierunku (początek zakresu U+2066–U+2069)"],
 		["\u2069", "koniec izolacji kierunku (koniec zakresu)"],
+		["\uFE00", "selektor wariantu 1 (początek zakresu U+FE00–U+FE0F)"],
+		["\uFE0F", "selektor wariantu 16 (koniec zakresu)"],
 		["\u{E0000}", "początek zakresu znaków tagów U+E0000–U+E007F"],
 		["\u{E0041}", "znak tagu „A”"],
 		["\u{E007F}", "anulowanie znaków tagu (koniec zakresu)"],
@@ -76,6 +81,11 @@ describe("oczyscOpis", () => {
 		const tag = (litery: string) => Array.from(litery, (litera) => String.fromCodePoint(0xe0000 + litera.charCodeAt(0))).join("");
 		expect(oczyscOpis(`a${tag("ukryty")}b`)).toBe("ab");
 		expect(oczyscOpis(`\u{1F3F4}${tag("gbsct")}\u{E007F}`)).toBe("\u{1F3F4}");
+	});
+
+	// U+FE0F jest też w części emoji: czerwone serce to U+2764 i selektor. Selektor znika, serce zostaje w prostszej postaci.
+	test("emoji z selektorem U+FE0F traci sam selektor", () => {
+		expect(oczyscOpis("\u2764\uFE0F Serce")).toBe("\u2764 Serce");
 	});
 
 	test("ZWJ (emoji złożone), U+200C i miękki łącznik zostają — usuwamy wąską listę, a nie całe \\p{Cf}", () => {

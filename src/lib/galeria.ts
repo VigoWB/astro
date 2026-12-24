@@ -11,7 +11,7 @@ const adresZdjec = (import.meta.env.PUBLIC_R2_URL ?? "").replace(/\/+$/, "");
 if (!adresZdjec) {
 	// Lepiej przerwać budowanie z jasnym komunikatem niż wypuścić pustą stronę.
 	throw new Error(
-		"Brak zmiennej PUBLIC_R2_URL — ustaw adres bucketa R2 w pliku .env (lokalnie) oraz w ustawieniach Cloudflare Pages (produkcja). Zob. .env.example. Jeśli jesteś wykonawcą (Claude Code, OpenCode): nie uruchamiaj prawdziwego buildu — użyj `npm run build:testy` (dane testowe i atrapa R2, bez `.env`)."
+		"Brak zmiennej PUBLIC_R2_URL — ustaw adres bucketa R2 w pliku .env (lokalnie) oraz w ustawieniach Cloudflare Pages (produkcja). Zob. .env.example. Jeśli jesteś wykonawcą (Claude Code): nie uruchamiaj prawdziwego buildu — użyj `npm run build:testy` (dane testowe i atrapa R2, bez `.env`)."
 	);
 }
 
@@ -80,6 +80,7 @@ async function wersjaDoLightboxa(adres: string, szerokosc: number, wysokosc: num
 	];
 	const najwieksza = szerokosci[szerokosci.length - 1];
 	const wysokoscNajwiekszej = Math.round((najwieksza * wysokosc) / szerokosc);
+	const proporcje = (szerokosc / wysokosc).toFixed(3);
 
 	const obraz = await getImage({
 		src: adres,
@@ -92,10 +93,11 @@ async function wersjaDoLightboxa(adres: string, szerokosc: number, wysokosc: num
 	return {
 		src: obraz.src,
 		srcset: obraz.srcSet.attribute,
-		// Jak szeroko zdjęcie wyświetla się w lightboxie: szerokość ekranu minus margines,
-		// ale nie więcej, niż pozwala wysokość (ekran minus 10rem na podpis, licznik i EXIF —
-		// to samo co max-h w Galeria.astro) i proporcje zdjęcia.
-		sizes: `min(calc(100vw - 2rem), calc((100dvh - 10rem) * ${(szerokosc / wysokosc).toFixed(3)}))`,
+		// Jak szeroko zdjęcie wyświetla się w lightboxie: szerokość ekranu minus margines, ale nie więcej, niż pozwala
+		// wysokość (ekran minus miejsce na podpis, licznik i EXIF) i proporcje zdjęcia. Zapas wysokości jest ten sam co
+		// w klasach max-h zdjęcia w Galeria.astro: 10rem od md (48rem), 15rem na węższym ekranie. Zgodności pilnuje
+		// tests/integracyjne/galeria.test.ts.
+		sizes: `(min-width: 48rem) min(calc(100vw - 2rem), calc((100dvh - 10rem) * ${proporcje})), min(calc(100vw - 2rem), calc((100dvh - 15rem) * ${proporcje}))`,
 		szerokosc: najwieksza,
 		wysokosc: wysokoscNajwiekszej,
 	};
@@ -150,39 +152,18 @@ async function adresZWersjaWR2(adres: string): Promise<string | null> {
 	return wersja ? `${adres}?v=${wersja}` : adres;
 }
 
-// Siatka bezpieczeństwa na czas wdrażania znaku wodnego: zdjęcia
-// dodane przed tą zmianą nie mają jeszcze wersji w "znak/", dopóki ktoś nie uruchomi
-// dla nich `sync-images -- --podmien`. Zamiast wywalać cały build (jak przy prawdziwym
-// braku pliku), pokazujemy czysty oryginał i ostrzegamy w logu — tak samo, jak build
-// radzi sobie dziś z brakiem "wyroznione"/"paraSuwaka" (patrz src/lib/stronaGlowna.ts).
-async function wersjaDoLightboxaZFallbackiem(
-	adresZnak: string,
-	adresCzysty: string,
-	szerokosc: number,
-	wysokosc: number,
-	nazwaPliku: string
-): Promise<WersjaLightboxa> {
-	const znak = await adresZWersjaWR2(adresZnak);
-	if (znak) {
-		return wersjaDoLightboxa(znak, szerokosc, wysokosc);
+// Adres kopii ze znakiem wodnym (znak/… w R2) dla klucza „po” albo „przed”. Brak tej kopii (404) przerywa build tak samo
+// jak awaria R2: inaczej w podglądzie, w danych dla Google i w sitemapie byłby czysty oryginał. sync-images zapisuje
+// zdjęcie dopiero po wgraniu obu wersji, więc brak kopii to coś do naprawienia w R2, a nie zwykły stan.
+async function adresZeZnakiem(klucz: string, nazwaPliku: string): Promise<string> {
+	const adres = adresZKlucza(kluczZnak(klucz));
+	const adresZWersja = await adresZWersjaWR2(adres);
+	if (!adresZWersja) {
+		throw new Error(
+			`galeria: w R2 nie ma kopii ze znakiem wodnym dla ${nazwaPliku} (${adres}) — przerywam build, żeby nie wypuścić zdjęć bez znaku wodnego. Uzupełnij: npm run sync-images -- --podmien ${nazwaPliku}.`
+		);
 	}
-	console.warn(
-		`galeria: brak wersji ze znakiem wodnym dla ${nazwaPliku} (${adresZnak}) — pokazuję bez znaku. Uzupełnij: npm run sync-images -- --podmien ${nazwaPliku}.`
-	);
-	return wersjaDoLightboxa(adresCzysty, szerokosc, wysokosc);
-}
-
-async function wersjaPrzedZFallbackiem(adresZnak: string, adresCzysty: string, nazwaPliku: string): Promise<WersjaLightboxa> {
-	const znak = await adresZWersjaWR2(adresZnak);
-	if (znak) {
-		return wersjaPrzed(znak, nazwaPliku);
-	}
-	console.warn(
-		`galeria: brak wersji "przed" ze znakiem wodnym dla ${nazwaPliku} (${adresZnak}) — próbuję bez znaku. Uzupełnij: npm run sync-images -- --podmien ${nazwaPliku}.`
-	);
-	// Jeśli i czystej wersji nie ma, to już prawdziwy brak pliku "przed" — wersjaPrzed()
-	// rzuci swój zwykły, jasny komunikat.
-	return wersjaPrzed((await adresZWersjaWR2(adresCzysty)) ?? adresCzysty, nazwaPliku);
+	return adresZWersja;
 }
 
 export interface Zdjecie {
@@ -227,27 +208,15 @@ async function zbudujListeZdjec(): Promise<Zdjecie[]> {
 
 	return Promise.all(
 		kompletne.map(async (z) => {
-			// Czysty oryginał "po": z niego miniatura (Karta.astro) i zapasowa wersja do lightboxa.
+			// Czysty oryginał "po": z niego tylko miniatura (Karta.astro).
 			// Gdyby go nie było (404), zostaje adres bez wersji — build i tak przerwie się na miniaturze.
 			const adresPo = adresZKlucza(z.klucz!);
 			const adresPoZWersja = (await adresZWersjaWR2(adresPo)) ?? adresPo;
 			return {
 				po: { src: adresPoZWersja, width: z.szerokosc!, height: z.wysokosc! },
 				lightbox: {
-					po: await wersjaDoLightboxaZFallbackiem(
-						adresZKlucza(kluczZnak(z.klucz!)),
-						adresPoZWersja,
-						z.szerokosc!,
-						z.wysokosc!,
-						z.nazwaPliku
-					),
-					przed: z.kluczPrzed
-						? await wersjaPrzedZFallbackiem(
-								adresZKlucza(kluczZnak(z.kluczPrzed)),
-								adresZKlucza(z.kluczPrzed),
-								z.nazwaPliku
-						  )
-						: undefined,
+					po: await wersjaDoLightboxa(await adresZeZnakiem(z.klucz!, z.nazwaPliku), z.szerokosc!, z.wysokosc!),
+					przed: z.kluczPrzed ? await wersjaPrzed(await adresZeZnakiem(z.kluczPrzed, z.nazwaPliku), z.nazwaPliku) : undefined,
 				},
 				opis: z.opis,
 				kategoria: z.kategorie,

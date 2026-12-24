@@ -71,7 +71,7 @@ src/
   pages/oferta.astro       szkic oferty — UKRYTY do czasu cen (przepis „Ukryta podstrona” w przepisy.md)
   pages/polityka-prywatnosci.md  polityka prywatności (ArticleLayout) — to strona: zmiana = testy (AGENTS.md, sekcja 3, krok 2)
   styles/global.css        Tailwind v4, @theme (kolory), font Noto Sans
-tests/404.spec.ts, a11y.spec.ts, adres-r2.spec.ts, csp.spec.ts, dane-testowe.spec.ts, galeria.spec.ts, kontakt.spec.ts, naglowek.spec.ts, oferta.spec.ts, offline.spec.ts, pytania.spec.ts, seo.spec.ts, sitemapa.spec.ts, suwak.spec.ts; pomocnicze.ts (funkcje dla testów i `test` z automatyczną atrapą statystyk Cloudflare)
+tests/404.spec.ts, a11y.spec.ts, adres-r2.spec.ts, csp.spec.ts, dane-testowe.spec.ts, galeria.spec.ts, kontakt.spec.ts, naglowek.spec.ts, oferta.spec.ts, offline.spec.ts, pasek-przewijania.spec.ts, pytania.spec.ts, seo.spec.ts, sitemapa.spec.ts, suwak.spec.ts; pomocnicze.ts (funkcje dla testów i `test` z automatyczną atrapą statystyk Cloudflare)
 tests/strony.ts            wspólna lista stron STRONY i STRONA_POZA_PAMIECIA (strona tylko z buildu testowego) — bez importów, czytają ją i Vitest, i Playwright (przez pomocnicze.ts)
 tests/naglowki.ts          czytanie public/_headers reguła po regule (`parsujNaglowki`, `wczytajNaglowki`) — bez importów z Playwrighta, czytają je i Vitest, i Playwright (csp.spec.ts)
 tests/dane/galeria.json    dane testowe galerii (edytowane ręcznie) — z nich powstaje strona do testów

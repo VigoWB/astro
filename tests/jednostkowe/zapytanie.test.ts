@@ -64,6 +64,8 @@ describe("oczyscOpis", () => {
 		["\u{E0000}", "początek zakresu znaków tagów U+E0000–U+E007F"],
 		["\u{E0041}", "znak tagu „A”"],
 		["\u{E007F}", "anulowanie znaków tagu (koniec zakresu)"],
+		["\u{E0100}", "selektor wariantu 17 (początek zakresu U+E0100–U+E01EF)"],
+		["\u{E01EF}", "selektor wariantu 256 (koniec zakresu)"],
 	];
 
 	test.each(ZNAKI_DO_USUNIECIA)("znak niewidoczny %j (%s) znika z początku, środka i końca opisu", (znak) => {

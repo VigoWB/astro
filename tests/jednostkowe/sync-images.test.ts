@@ -10,12 +10,14 @@ import {
 	kluczeDoUsuniecia,
 	kluczZnak,
 	liczbaLubNull,
+	LIMIT_WYROZNIONYCH,
 	NAJMNIEJSZE_LOGO,
 	NAJMNIEJSZY_BOK_DO_ZNAKU,
 	nazwyWersjiPrzed,
 	nowePliki,
 	odczytajOpcje,
 	ostrzezenieOdczytuExif,
+	ostrzezenieOLimicieWyroznionych,
 	ostrzezenieOScaleniu,
 	parsujKategorie,
 	plikiPrzedBezPary,
@@ -23,6 +25,7 @@ import {
 	podpowiedzDoBleduR2,
 	podsumowanieSprawdzenia,
 	polaczExifPary,
+	PORCJA_GALERII,
 	radaPoPrzerwanejPodmianie,
 	rozbijNaNumery,
 	sciezkaDoSprawdzenia,
@@ -41,6 +44,8 @@ import {
 	zdjeciaTracaceZnacznik,
 	ZNAK_SZEROKOSC,
 } from "../../scripts/sync-images-funkcje.mjs";
+import { PORCJA_GALERII as PORCJA_GALERII_STRONY } from "../../src/lib/kolejnoscGalerii";
+import { LIMIT_WYROZNIONYCH as LIMIT_WYROZNIONYCH_STRONY } from "../../src/lib/stronaGlowna";
 
 // Czyste funkcje skryptu sync-images. Importujemy TYLKO scripts/sync-images-funkcje.mjs —
 // scripts/sync-images.mjs uruchomiłby się przy imporcie (pytania w terminalu, R2, zapis galeria.json).
@@ -291,6 +296,41 @@ describe("wybierzZdjecia()", () => {
 		const { pominiete } = wybierzZdjecia(pliki);
 		expect(pominiete).not.toContain("notatki.txt");
 		expect(pominiete).not.toContain("zegarek.jpg");
+	});
+
+	// „przed_” w opisie zdjęcia (przed „EDYCJA_”) nie robi z niego pliku „przed” — inaczej skrypt nie dodałby go do galerii.
+	test.each(["sesja_przed_slubem_EDYCJA_DSC1.jpg", "sesja_przed_slubem_EDYCJA_IMG_1.jpg", "sprzed_lat_EDYCJA_DSC5.jpg"])(
+		"zdjęcie „po” z „przed_” w opisie jest kandydatem: %s",
+		(nazwa) => {
+			expect(wybierzZdjecia([nazwa]).kandydaci).toEqual([nazwa]);
+		}
+	);
+
+	test.each([
+		"przed_listopad_26_EDYCJA_IMG_1234.jpg",
+		"wrzesień_26_EDYCJA_przed_DSC7062.jpg",
+		"listopad_26_EDYCJA_przed_IMG_1234.jpg",
+		"sesja_przed_slubem_PRZED_DSC1.jpg",
+		"sesja_przed_slubem_EDYCJA_przed_DSC1.jpg",
+		"sesja_przed_slubem_DSC_1.jpg",
+	])("plik „przed” nie jest kandydatem ani JPG bez oznaczenia: %s", (nazwa) => {
+		const { zdjecia, kandydaci, bezOznaczenia } = wybierzZdjecia([nazwa]);
+		expect(zdjecia).toEqual([nazwa]); // strażnik: plik jest wśród zdjęć, a nie odpadł wcześniej
+		expect(kandydaci).toEqual([]);
+		expect(bezOznaczenia).toEqual([]);
+	});
+
+	test.each([
+		"październik_26_EDYCJA_DSC7102.jpg",
+		"DSC_1234.jpg",
+		"listopad_26_EDYCJA_IMG_1234.jpg",
+		"sesja_przed_slubem_EDYCJA_DSC1.jpg",
+	])("każda nazwa „przed” dla %s jest też plikiem „przed”", (po) => {
+		const nazwy = nazwyWersjiPrzed(po);
+		const { zdjecia, kandydaci, bezOznaczenia } = wybierzZdjecia(nazwy);
+		expect(zdjecia).toEqual(nazwy); // strażnik, jak wyżej
+		expect(kandydaci).toEqual([]);
+		expect(bezOznaczenia).toEqual([]);
 	});
 });
 
@@ -789,6 +829,17 @@ describe("plikiPrzedBezPary()", () => {
 			{ plik: "listopad_26_PRZED_DSC8000.jpg", pasujacePo: "listopad_26_EDYCJA_DSC8000.jpg" },
 		]);
 	});
+
+	test("zdjęcie „po” z „przed_” w opisie ma parę i samo nie jest plikiem „przed”", () => {
+		const po = "sesja_przed_slubem_EDYCJA_DSC1.jpg";
+		expect(plikiPrzedBezPary([po, "sesja_przed_slubem_PRZED_DSC1.jpg"], [po])).toEqual([]);
+	});
+
+	// „przed_” z opisu zostaje w podpowiadanej nazwie — znika tylko to, które oznacza wersję „przed”.
+	test("bez pary podpowiada nazwę „po” z opisem bez zmian", () => {
+		const przed = ["sesja_przed_slubem_PRZED_DSC1.jpg", "sesja_przed_slubem_EDYCJA_przed_DSC1.jpg"];
+		expect(plikiPrzedBezPary(przed, [])).toEqual(przed.map((plik) => ({ plik, pasujacePo: "sesja_przed_slubem_EDYCJA_DSC1.jpg" })));
+	});
 });
 
 describe("bezPolskichLiter()", () => {
@@ -961,6 +1012,19 @@ describe("zdjeciaTracaceZnacznik()", () => {
 		expect(zdjeciaTracaceZnacznik(wszystkie, [1, 2, 3, 4], "najlepsze")).toEqual([
 			{ id: 5, nazwa_pliku: "E.jpg", wyroznione: 0, najlepsze: 1, numer: 5 },
 		]);
+	});
+});
+
+// Skrypt nie importuje plików z src/lib/, więc ma własne kopie liczb, które podaje w pytaniach --wyroznij.
+// Sam limit (które zdjęcia się do niego liczą) porównuje ze stroną tests/jednostkowe/stronaGlowna.test.ts.
+describe("liczby i ostrzeżenie o limicie w --wyroznij", () => {
+	test("LIMIT_WYROZNIONYCH i PORCJA_GALERII są takie same jak na stronie", () => {
+		expect(LIMIT_WYROZNIONYCH, "LIMIT_WYROZNIONYCH: scripts/sync-images-funkcje.mjs i src/lib/stronaGlowna.ts").toBe(LIMIT_WYROZNIONYCH_STRONY);
+		expect(PORCJA_GALERII, "PORCJA_GALERII: scripts/sync-images-funkcje.mjs i src/lib/kolejnoscGalerii.ts").toBe(PORCJA_GALERII_STRONY);
+	});
+
+	test("pusta lista: bez ostrzeżenia", () => {
+		expect(ostrzezenieOLimicieWyroznionych([])).toEqual([]);
 	});
 });
 
@@ -1588,6 +1652,73 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(klucze, "dokładnie sześć kluczy w wywołaniu").toHaveLength(6);
 		expect(kodBezKomentarzy).not.toContain("COALESCE");
 		expect(tekstModulu).toContain("COALESCE");
+	});
+
+	// Gdyby skrypt przemilczał odmowę R2 (np. 403), --usun napisałby „Usunięto”, a zdjęcie zostałoby w publicznym buckecie.
+	test.each(["wyslijBuforDoR2", "usunZR2"])("%s(): odmowa R2 przerywa pracę błędem BladGlobalny", (nazwa) => {
+		expect(cialo(nazwa), `scripts/sync-images.mjs, ${nazwa}(): przy !odpowiedz.ok ma być throw new BladGlobalny(…)`).toMatch(
+			/if\s*\(\s*!odpowiedz\.ok\s*\)\s*\{\s*throw\s+new\s+BladGlobalny\s*\(/
+		);
+	});
+
+	test("usunZdjecie(): najpierw R2, potem baza, potem galeria.json, a komunikat „Usunięto” na końcu", () => {
+		const funkcja = cialo("usunZdjecie");
+		const miejsca: [string, number][] = [
+			["await usunZR2(klucz)", funkcja.search(/\bawait\s+usunZR2\s*\(\s*klucz\s*\)/)],
+			["DELETE FROM zdjecia WHERE id = ?", funkcja.indexOf("DELETE FROM zdjecia WHERE id = ?")],
+			["await eksportujJson(db)", funkcja.search(/\bawait\s+eksportujJson\s*\(\s*db\s*\)/)],
+			["✅ Usunięto", funkcja.indexOf("✅ Usunięto")],
+		];
+		let poprzednie = -1;
+		for (const [co, miejsce] of miejsca) {
+			expect(
+				miejsce,
+				`scripts/sync-images.mjs, usunZdjecie(): „${co}” — brak albo zła kolejność (R2 → baza → galeria.json → komunikat)`
+			).toBeGreaterThan(poprzednie);
+			poprzednie = miejsce;
+		}
+	});
+
+	// Odmowę z usunZR2() łapie catch w usunZdjecie(), żeby dopisać radę, i musi ją rzucić dalej — inaczej skrypt
+	// skasowałby wiersz z bazy i napisał „Usunięto”, choć pliki zostały w R2.
+	test("usunZdjecie(): catch wokół usuwania z R2 rzuca błąd dalej", () => {
+		expect(cialo("usunZdjecie"), "scripts/sync-images.mjs, usunZdjecie(): catch wokół usunZR2() ma zaczynać się od throw").toMatch(
+			/\bawait\s+usunZR2\s*\(\s*klucz\s*\)\s*;\s*\}\s*\}\s*catch\s*\(\s*err\s*\)\s*\{\s*throw\b/
+		);
+	});
+
+	// Zapis od razu: inaczej zamknięcie terminala przy następnym pytaniu (o najlepsze) gubiłoby wybór do suwaka.
+	test("--wyroznij: wybór do suwaka i jego wyłączenie zapisują galeria.json od razu", () => {
+		const funkcja = cialo("zarzadzajWyroznieniami");
+		const poczatek = funkcja.indexOf("Numer zdjęcia do suwaka");
+		const koniec = funkcja.indexOf("numeryNajlepszych");
+		expect(poczatek, "scripts/sync-images.mjs: brak pytania „Numer zdjęcia do suwaka”").toBeGreaterThan(-1);
+		expect(koniec, "scripts/sync-images.mjs: pytanie o najlepsze (numeryNajlepszych) ma stać za pytaniem o suwak").toBeGreaterThan(poczatek);
+		const czesc = funkcja.slice(poczatek, koniec);
+		const podzial = czesc.indexOf("else if");
+		expect(podzial, "scripts/sync-images.mjs: brak gałęzi „else if” przy pytaniu o suwak").toBeGreaterThan(-1);
+
+		// Pierwsza gałąź to „0” (wyłącz suwak), druga — wybór numeru.
+		const galezie = [
+			["wyłączenie suwaka (0)", czesc.slice(0, podzial), "para_suwaka = 0"],
+			["wybór pary do suwaka", czesc.slice(podzial), "para_suwaka = 1"],
+		];
+		for (const [co, galaz, zmiana] of galezie) {
+			expect(galaz.lastIndexOf(zmiana), `scripts/sync-images.mjs, ${co}: brak „${zmiana}”`).toBeGreaterThan(-1);
+			expect(
+				galaz.slice(galaz.lastIndexOf(zmiana)),
+				`scripts/sync-images.mjs, ${co}: po „${zmiana}” ma być await eksportujJson(db)`
+			).toMatch(/\bawait\s+eksportujJson\s*\(\s*db\s*\)/);
+		}
+	});
+
+	test("--wyroznij: liczby z modułu zamiast wpisanych w tekst i ostrzeżenie o limicie wyróżnionych", () => {
+		const funkcja = cialo("zarzadzajWyroznieniami");
+		expect(funkcja).toContain("${LIMIT_WYROZNIONYCH}");
+		expect(funkcja).toContain("${PORCJA_GALERII}");
+		expect(funkcja).toMatch(/\bostrzezenieOLimicieWyroznionych\s*\(/);
+		expect(funkcja, "limit wyróżnionych z LIMIT_WYROZNIONYCH, a nie wpisany w tekst").not.toContain("3–6");
+		expect(funkcja, "porcja galerii z PORCJA_GALERII, a nie wpisana w tekst").not.toContain("8 losowych");
 	});
 });
 

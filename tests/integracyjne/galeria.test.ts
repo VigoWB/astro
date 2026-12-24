@@ -133,8 +133,9 @@ describe("wczytajZdjecia()", () => {
 		getImage.mockClear();
 		const obietnica = galeria.wczytajZdjecia();
 
-		await expect(obietnica).rejects.toThrow("nie ma kopii ze znakiem wodnym dla DSC_1.jpg");
-		await expect(obietnica).rejects.toThrow("npm run sync-images -- --podmien DSC_1.jpg");
+		await expect(obietnica).rejects.toThrow("kopii ze znakiem wodnym pliku „po” dla DSC_1.jpg");
+		await expect(obietnica).rejects.toThrow("scal PR ze zdjęciami i nie uruchamiaj --podmien");
+		await expect(obietnica).rejects.toThrow("włóż DSC_1.jpg do images/ i uruchom npm run sync-images -- --podmien DSC_1.jpg");
 		for (const [opcje] of getImage.mock.calls) expect(String(opcje.src)).not.toContain("/zdjecia/");
 	});
 
@@ -228,16 +229,27 @@ describe("wczytajZdjecia()", () => {
 	});
 
 	// Brak kopii ze znakiem wodnym (404 pod znak/…) przerywa build: czysty oryginał nie może trafić do lightboksa.
-	// Komunikat podaje naprawę przez --podmien.
+	// Komunikat mówi, którego pliku brakuje i co zrobić, także po --usun.
 	test("brak „przed” ze znakiem (404) → build przerwany z nazwą zdjęcia, a czysty oryginał nie trafia do lightboksa", async () => {
 		atrapaR2((adres) => (adres.endsWith("/znak/przed_DSC_1.jpg") ? { status: 404 } : { status: 200, naglowki: { etag: ETAG } }));
 		const { galeria, getImage } = await wczytaj([zdjecie({ kluczPrzed: "zdjecia/przed_DSC_1.jpg" })]);
 		getImage.mockClear();
 		const obietnica = galeria.wczytajZdjecia();
 
-		await expect(obietnica).rejects.toThrow("nie ma kopii ze znakiem wodnym dla DSC_1.jpg");
-		await expect(obietnica).rejects.toThrow("npm run sync-images -- --podmien DSC_1.jpg");
+		await expect(obietnica).rejects.toThrow("kopii ze znakiem wodnym pliku „przed” dla DSC_1.jpg");
+		await expect(obietnica).rejects.toThrow("scal PR ze zdjęciami i nie uruchamiaj --podmien");
+		await expect(obietnica).rejects.toThrow("włóż przed_DSC_1.jpg do images/ i uruchom npm run sync-images -- --podmien DSC_1.jpg");
 		for (const [opcje] of getImage.mock.calls) expect(String(opcje.src)).not.toContain("/zdjecia/");
+	});
+
+	// Klucz spoza zdjecia/ nie ma kopii pod znak/ — do lightboksa poszedłby czysty oryginał, więc build się przerywa.
+	test.each([
+		["klucz", { klucz: "DSC_1.jpg" }, "DSC_1.jpg"],
+		["kluczPrzed", { kluczPrzed: "przed_DSC_1.jpg" }, "przed_DSC_1.jpg"],
+	])("%s spoza zdjecia/ → build przerwany", async (_pole, zmiany, zlyKlucz) => {
+		atrapaR2();
+		const { galeria } = await wczytaj([zdjecie(zmiany)]);
+		await expect(galeria.wczytajZdjecia()).rejects.toThrow(`nieoczekiwany klucz R2 "${zlyKlucz}"`);
 	});
 
 	test("brak czystego „po” (404) → miniatura dostaje adres bez wersji, a lightbox dalej idzie z kopii ze znakiem", async () => {
@@ -325,5 +337,11 @@ describe("kluczZnak()", () => {
 		];
 		expect(klucze.length).toBeGreaterThan(6);
 		for (const klucz of klucze) expect(galeria.kluczZnak(klucz), klucz).toBe(kluczZnakSkryptu(klucz));
+	});
+
+	test.each(["znak/DSC_1.jpg", "DSC_1.jpg", "Zdjecia/DSC_1.jpg"])("klucz spoza zdjecia/ (%s) przerywa w obu funkcjach", async (klucz) => {
+		const { galeria } = await wczytaj([zdjecie()]);
+		expect(() => galeria.kluczZnak(klucz), "src/lib/galeria.ts").toThrow("nieoczekiwany klucz R2");
+		expect(() => kluczZnakSkryptu(klucz), "scripts/sync-images-funkcje.mjs").toThrow("nieoczekiwany klucz R2");
 	});
 });

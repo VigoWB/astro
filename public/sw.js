@@ -33,9 +33,10 @@ const WAZNE = [OFFLINE_URL, '/offline.css'];
 // Przy instalacji zapisujemy sam HTML podstron z tej listy, bez ich plików z /_astro/
 // (zdjęcia, style, skrypty) — te trafiają do pamięci dopiero przy wizycie na stronie.
 // Nieodwiedzona podstrona otworzy się offline bez części zdjęć, stylów albo skryptów.
-// „Odwiedzona” znaczy: otwarta, gdy worker już działał. Przy pierwszym wejściu worker instaluje
-// się dopiero po wczytaniu strony, więc jej plików z /_astro/ nie zapisuje. Offline zaraz potem
-// ma ona style i zdjęcia tylko dopóty, dopóki przeglądarka trzyma je w zwykłej pamięci (HTTP).
+// „Odwiedzona” znaczy: otwarta, gdy worker już działał. Przy pierwszym wejściu worker przejmuje
+// stronę dopiero po jej wczytaniu, więc plików z /_astro/ pobranych wcześniej (style, skrypty,
+// zdjęcia z góry strony) nie zapisuje. Offline zaraz potem są one dostępne tylko dopóty, dopóki
+// przeglądarka trzyma je w zwykłej pamięci (HTTP).
 //
 // Nie ma tu plików, których strona nie wyświetla: og-default.jpg czytają roboty, a ikony PNG
 // są potrzebne przy dodawaniu strony do ekranu głównego, czyli z siecią. Każdy odwiedzający

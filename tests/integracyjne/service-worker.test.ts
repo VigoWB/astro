@@ -5,17 +5,20 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // Logika service workera (public/sw.js): prawdziwy plik z dysku, uruchomiony w node:vm z atrapami tego, czego worker
 // używa w przeglądarce (self, caches, fetch, location, setTimeout). Bez przeglądarki da się sprawdzić to, czego
-// Playwright nie złapie: cache: 'reload', skipWaiting, kolejność sprzątania w activate i spóźnione waitUntil.
+// Playwright nie złapie: cache: 'reload', skipWaiting, kolejność sprzątania w activate, spóźnione waitUntil i stronę
+// offline po przekierowaniu (podgląd testowy nie przekierowuje).
 // Zachowanie w Chromium (offline, limit czasu, błąd 5xx, adres bez ukośnika) sprawdza tests/offline.spec.ts.
 //
 // Kody w nawiasach przy nazwach testów (M1–M11, D11, D12, D17, S18) to numery uwag z przeglądu kodu z 30.11
-// (raport leży poza repozytorium) — sens każdej uwagi mówi nazwa testu i komunikat błędu.
+// (raport leży poza repozytorium) — sens każdej uwagi mówi nazwa testu i komunikat błędu. K8 i K9 są z przeglądu z 24.12.
 //
 // Atrapy trzymają się zasad przeglądarki, na których worker stoi:
 // - waitUntil po zakończeniu obsługi zdarzenia rzuca InvalidStateError, chyba że jakaś przekazana obietnica jeszcze czeka
 //   (respondWith liczy się jak obietnica przedłużająca życie zdarzenia),
 // - cache.put czyta treść odpowiedzi, więc oddanie przeglądarce tej samej odpowiedzi, którą zapisano bez clone(), się nie uda,
-// - przeglądarka zaczyna czytać treść odpowiedzi z respondWith, gdy tylko ją dostanie.
+// - przeglądarka zaczyna czytać treść odpowiedzi z respondWith, gdy tylko ją dostanie,
+// - pamięć (Cache API) pamięta, że odpowiedź przyszła po przekierowaniu (redirected), a nawigacja takiej nie przyjmuje —
+//   przeglądarka pokazuje wtedy własny błąd.
 
 const ORIGIN = "https://balansbieli.pl";
 const KOD_WORKERA = readFileSync(join(process.cwd(), "public", "sw.js"), "utf8");
@@ -39,6 +42,8 @@ function zasob(sciezka: string, destination: string): Zapytanie {
 interface WpisCache {
 	status: number;
 	tresc: string;
+	przekierowana: boolean;
+	naglowki: Record<string, string>;
 }
 
 type Siec = (adres: string, opcje?: RequestInit) => Response | Promise<Response>;
@@ -55,7 +60,12 @@ class ZdarzenieAtrapa {
 	constructor(readonly request?: Zapytanie) {}
 
 	respondWith = vi.fn((wynik: Response | Promise<Response>) => {
-		this.odpowiedz = Promise.resolve(wynik);
+		this.odpowiedz = Promise.resolve(wynik).then((odpowiedz) => {
+			if (this.request?.mode === "navigate" && odpowiedz.redirected) {
+				throw new TypeError("Nawigacja nie przyjmuje odpowiedzi po przekierowaniu (redirected).");
+			}
+			return odpowiedz;
+		});
 		this.licz(this.odpowiedz);
 		this.tresc = this.odpowiedz.then((odpowiedz) => odpowiedz.text());
 		this.tresc.catch(() => {});
@@ -102,6 +112,12 @@ function adresAbsolutny(adres: string | Zapytanie): string {
 	return new URL(typeof adres === "string" ? adres : adres.url, ORIGIN).href;
 }
 
+// Odpowiedź, która przyszła po przekierowaniu. W Node `redirected` jest tylko do odczytu, więc ustawiamy je na samym
+// obiekcie — clone() tej wartości nie przenosi.
+function poPrzekierowaniu(odpowiedz: Response): Response {
+	return Object.defineProperty(odpowiedz, "redirected", { value: true });
+}
+
 // Nowy worker w nowym kontekście vm (czyste atrapy, pusta pamięć) — każdy test dostaje własny.
 function uruchomWorkera() {
 	const obslugi = new Map<string, Array<(zdarzenie: ZdarzenieAtrapa) => void>>();
@@ -145,7 +161,12 @@ function uruchomWorkera() {
 				// Jak prawdziwe Cache.put: czyta treść odpowiedzi (druga próba odczytu skończyłaby się błędem).
 				put: async (zapytanie: string | Zapytanie, odpowiedz: Response) => {
 					if (zapisPada) throw new DOMException("Brak miejsca w pamięci przeglądarki.", "QuotaExceededError");
-					kopie(nazwa).set(adresAbsolutny(zapytanie), { status: odpowiedz.status, tresc: await odpowiedz.text() });
+					kopie(nazwa).set(adresAbsolutny(zapytanie), {
+						status: odpowiedz.status,
+						przekierowana: odpowiedz.redirected,
+						naglowki: Object.fromEntries(odpowiedz.headers),
+						tresc: await odpowiedz.text(),
+					});
 				},
 			};
 		},
@@ -155,7 +176,9 @@ function uruchomWorkera() {
 			const klucz = adresAbsolutny(zapytanie);
 			for (const wpisy of magazyn.values()) {
 				const wpis = wpisy.get(klucz);
-				if (wpis) return new Response(wpis.tresc, { status: wpis.status });
+				if (!wpis) continue;
+				const odpowiedz = new Response(wpis.tresc, { status: wpis.status, headers: wpis.naglowki });
+				return wpis.przekierowana ? poPrzekierowaniu(odpowiedz) : odpowiedz;
 			}
 			return undefined;
 		},
@@ -208,9 +231,11 @@ function uruchomWorkera() {
 		fetchZdarzenie: (zapytanie: Zapytanie) => wyslij("fetch", zapytanie),
 		/** Wstawia kopię prosto do pamięci (bez udziału workera). */
 		wstawKopie(adres: string, tresc: string, nazwa = stale.CACHE_NAME, status = 200) {
-			kopie(nazwa).set(adresAbsolutny(adres), { status, tresc });
+			kopie(nazwa).set(adresAbsolutny(adres), { status, tresc, przekierowana: false, naglowki: {} });
 		},
 		kopia: (adres: string, nazwa = stale.CACHE_NAME) => magazyn.get(nazwa)?.get(adresAbsolutny(adres))?.tresc,
+		/** Cały wpis z bieżącej pamięci: status, treść, nagłówki i ślad przekierowania. */
+		wpis: (adres: string) => magazyn.get(stale.CACHE_NAME)?.get(adresAbsolutny(adres)),
 		adresyWCache: (nazwa = stale.CACHE_NAME) => [...(magazyn.get(nazwa)?.keys() ?? [])],
 		nazwyCache: () => [...magazyn.keys()],
 	};
@@ -254,6 +279,36 @@ describe("install", () => {
 			bezReload,
 			`public/sw.js, zapiszWCache: pobiera adresy bez { cache: 'reload' } — worker zapisze starą wersję z pamięci HTTP przeglądarki zamiast świeżej: ${bezReload.join(", ")}`
 		).toEqual([]);
+	});
+
+	// Cloudflare przekierowuje /offline.html na /offline. Podgląd testowy tego nie robi, więc testy e2e tego nie złapią.
+	test("strona offline pobrana po przekierowaniu otwiera się bez sieci (M5)", async () => {
+		const worker = uruchomWorkera();
+		const adresOffline = adresAbsolutny("/offline.html");
+		const csp = "default-src 'self'";
+		worker.ustawSiec((adres) =>
+			adres === adresOffline
+				? poPrzekierowaniu(new Response("Jesteś offline", { headers: { "content-security-policy": csp } }))
+				: new Response(`ok ${adres}`)
+		);
+		await worker.install().czekaj();
+
+		worker.ustawSiec(() => {
+			throw new TypeError("Failed to fetch");
+		});
+		const zdarzenie = worker.fetchZdarzenie(nawigacja("/nowa-strona/"));
+
+		await expect(
+			zdarzenie.tresc,
+			"public/sw.js, zapiszWCache / bezPrzekierowania: bez sieci przeglądarka nie dostaje strony „Jesteś offline” — do pamięci trafiła odpowiedź po przekierowaniu, której nawigacja nie przyjmie"
+		).resolves.toBe("Jesteś offline");
+		const zapisana = worker.wpis("/offline.html");
+		expect(zapisana?.status, "public/sw.js, bezPrzekierowania: kopia strony offline ma inny status niż 200").toBe(200);
+		expect(zapisana?.przekierowana, "public/sw.js, bezPrzekierowania: w pamięci został ślad przekierowania (redirected) — Chromium odrzuci taką odpowiedź przy nawigacji").toBe(false);
+		expect(
+			zapisana?.naglowki["content-security-policy"],
+			"public/sw.js, bezPrzekierowania: czysta kopia zgubiła nagłówki z serwera (m.in. CSP z public/_headers) — przekaż headers: odpowiedz.headers"
+		).toBe(csp);
 	});
 
 	test.each([404, 500])("odpowiedź %i dla pliku z POZOSTALE nie trafia do pamięci, a instalacja się udaje (M10)", async (status) => {
@@ -334,6 +389,21 @@ describe("fetch: zapytania, których worker nie obsługuje", () => {
 		expect(zdarzenie.respondWith, `public/sw.js, fetch: worker przejął zapytanie do innej domeny (${zapytanie.url}) — analityka, Turnstile i obce zasoby mają iść prosto do przeglądarki`).not.toHaveBeenCalled();
 		expect(worker.fetch, "public/sw.js, fetch: worker wysłał zapytanie do innej domeny").not.toHaveBeenCalled();
 	});
+
+	test.each(["/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js", "/cdn-cgi/challenge-platform/scripts/jsd/main.js"])(
+		"skrypt Cloudflare %s zostaje przy przeglądarce (K9)",
+		(sciezka) => {
+			const worker = uruchomWorkera();
+
+			const zdarzenie = worker.fetchZdarzenie(zasob(sciezka, "script"));
+
+			expect(
+				zdarzenie.respondWith,
+				`public/sw.js, fetch: worker przejął ${sciezka} — obsluzZasob zapisze skrypt Cloudflare, a odwiedzający zostanie przy jego starej wersji do zmiany CACHE_NAME`
+			).not.toHaveBeenCalled();
+			expect(worker.fetch, `public/sw.js, fetch: worker sam pobrał ${sciezka}`).not.toHaveBeenCalled();
+		}
+	);
 
 	test.each(["POST", "PUT", "DELETE"])("zapytanie %s (nawigacja z formularza) zostaje przy przeglądarce (M4)", (metoda) => {
 		const worker = uruchomWorkera();
@@ -481,6 +551,19 @@ describe("fetch: strony HTML (nawigacja)", () => {
 
 		expect(await zdarzenie.tresc, "public/sw.js, obsluzNawigacje: dla pliku (kropka w ostatnim fragmencie) worker szuka kopii z ukośnikiem na końcu").toBe("Jesteś offline");
 	});
+
+	// Przy włączonym „Email Address Obfuscation” Cloudflare podmienia linki z adresem e-mail na /cdn-cgi/l/email-protection.
+	test("nawigacja pod /cdn-cgi/ (link z ukrytym adresem e-mail) bez sieci dostaje stronę offline (K9)", async () => {
+		const worker = uruchomWorkera();
+		worker.wstawKopie("/offline.html", "Jesteś offline");
+
+		const zdarzenie = worker.fetchZdarzenie(nawigacja("/cdn-cgi/l/email-protection"));
+
+		expect(
+			await zdarzenie.tresc,
+			"public/sw.js, fetch: nawigacja pod /cdn-cgi/ omija workera — bez sieci zamiast strony „Jesteś offline” przeglądarka pokaże własny błąd"
+		).toBe("Jesteś offline");
+	});
 });
 
 describe("fetch: pliki (obrazki, style, skrypty, czcionki)", () => {
@@ -533,6 +616,14 @@ describe("lista plików w public/sw.js (S18)", () => {
 
 	test("zawiera pliki do sprawdzenia", () => {
 		expect(pliki.length, "WAZNE i POZOSTALE w public/sw.js nie mają żadnego wpisu z plikiem — czy ktoś zmienił ich układ? Popraw tests/integracyjne/service-worker.test.ts").toBeGreaterThan(0);
+	});
+
+	test("nie ma plików PNG ani JPG (K8)", () => {
+		const obrazki = pliki.filter((wpis) => /\.(png|jpe?g)$/i.test(wpis));
+		expect(
+			obrazki,
+			`public/sw.js (WAZNE / POZOSTALE): ${obrazki.join(", ")} — strona tych obrazków nie wyświetla, a każdy odwiedzający pobierałby je na zapas`
+		).toEqual([]);
 	});
 
 	test.each(pliki)("%s istnieje jako plik w public/", (wpis) => {

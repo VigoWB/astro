@@ -38,7 +38,7 @@ describe("lista stron do pokazania", () => {
 	});
 });
 
-// Podstrony w public/sw.js to wpisy z tablicy POZOSTALE kończące się na „/” (reszta to ikony, czcionki, manifest).
+// Podstrony w public/sw.js to wpisy z tablicy POZOSTALE kończące się na „/” (reszta to favicon, czcionki i manifest).
 function podstronyZSw(): string[] {
 	const tekst = czytajPlik("public/sw.js");
 	const tablica = tekst.match(/const POZOSTALE = \[([\s\S]*?)\];/);

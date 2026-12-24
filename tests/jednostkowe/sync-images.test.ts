@@ -299,12 +299,14 @@ describe("wybierzZdjecia()", () => {
 	});
 
 	// „przed_” w opisie zdjęcia (przed „EDYCJA_”) nie robi z niego pliku „przed” — inaczej skrypt nie dodałby go do galerii.
-	test.each(["sesja_przed_slubem_EDYCJA_DSC1.jpg", "sesja_przed_slubem_EDYCJA_IMG_1.jpg", "sprzed_lat_EDYCJA_DSC5.jpg"])(
-		"zdjęcie „po” z „przed_” w opisie jest kandydatem: %s",
-		(nazwa) => {
-			expect(wybierzZdjecia([nazwa]).kandydaci).toEqual([nazwa]);
-		}
-	);
+	test.each([
+		"sesja_przed_slubem_EDYCJA_DSC1.jpg",
+		"sesja_przed_slubem_EDYCJA_IMG_1.jpg",
+		"sprzed_lat_EDYCJA_DSC5.jpg",
+		"sesja_przed_slubem_DSC1_EDYCJA_x.jpg",
+	])("zdjęcie „po” z „przed_” w opisie jest kandydatem: %s", (nazwa) => {
+		expect(wybierzZdjecia([nazwa]).kandydaci).toEqual([nazwa]);
+	});
 
 	test.each([
 		"przed_listopad_26_EDYCJA_IMG_1234.jpg",
@@ -313,6 +315,7 @@ describe("wybierzZdjecia()", () => {
 		"sesja_przed_slubem_PRZED_DSC1.jpg",
 		"sesja_przed_slubem_EDYCJA_przed_DSC1.jpg",
 		"sesja_przed_slubem_DSC_1.jpg",
+		"sesja_przed_DSC1_EDYCJA_x.jpg",
 	])("plik „przed” nie jest kandydatem ani JPG bez oznaczenia: %s", (nazwa) => {
 		const { zdjecia, kandydaci, bezOznaczenia } = wybierzZdjecia([nazwa]);
 		expect(zdjecia).toEqual([nazwa]); // strażnik: plik jest wśród zdjęć, a nie odpadł wcześniej
@@ -325,6 +328,8 @@ describe("wybierzZdjecia()", () => {
 		"DSC_1234.jpg",
 		"listopad_26_EDYCJA_IMG_1234.jpg",
 		"sesja_przed_slubem_EDYCJA_DSC1.jpg",
+		"sesja_DSC1_EDYCJA_x.jpg",
+		"sesja_przed_slubem_DSC1_EDYCJA_x.jpg",
 	])("każda nazwa „przed” dla %s jest też plikiem „przed”", (po) => {
 		const nazwy = nazwyWersjiPrzed(po);
 		const { zdjecia, kandydaci, bezOznaczenia } = wybierzZdjecia(nazwy);
@@ -839,6 +844,11 @@ describe("plikiPrzedBezPary()", () => {
 	test("bez pary podpowiada nazwę „po” z opisem bez zmian", () => {
 		const przed = ["sesja_przed_slubem_PRZED_DSC1.jpg", "sesja_przed_slubem_EDYCJA_przed_DSC1.jpg"];
 		expect(plikiPrzedBezPary(przed, [])).toEqual(przed.map((plik) => ({ plik, pasujacePo: "sesja_przed_slubem_EDYCJA_DSC1.jpg" })));
+	});
+
+	test("numer DSC przed „EDYCJA_”: „przed” bez pary podpowiada nazwę bez „przed_”", () => {
+		const plik = "sesja_przed_DSC1_EDYCJA_x.jpg";
+		expect(plikiPrzedBezPary([plik], [])).toEqual([{ plik, pasujacePo: "sesja_DSC1_EDYCJA_x.jpg" }]);
 	});
 });
 

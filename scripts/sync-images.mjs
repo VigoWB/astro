@@ -788,7 +788,7 @@ async function zarzadzajWyroznieniami(db) {
   });
 
   const numeryWyroznionych = wszystkie.flatMap((w, i) => (w.wyroznione ? [i + 1] : []));
-  console.log(`\n   Sekcja "Wybrane prace" na stronie głównej pokazuje zdjęcia oznaczone jako wyróżnione (najlepiej 3–${LIMIT_WYROZNIONYCH}, para do suwaka się nie liczy).`);
+  console.log(`\n   Sekcja "Wybrane prace" na stronie głównej pokazuje zdjęcia oznaczone jako wyróżnione (najlepiej 3–${LIMIT_WYROZNIONYCH}, zdjęcie z pierwszego ekranu się nie liczy).`);
   console.log(`   Wyróżnione teraz: ${numeryWyroznionych.length > 0 ? numeryWyroznionych.join(', ') : 'żadne'}.`);
   console.log('   Wpisz numery WSZYSTKICH zdjęć, które mają być wyróżnione — nowa lista zastąpi obecną.');
   const wejscieWyroznione = await zapytaj(

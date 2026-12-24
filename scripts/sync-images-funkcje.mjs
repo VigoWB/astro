@@ -187,10 +187,11 @@ export function plikWFolderze(nazwa, pliki) {
   return pliki.find((plik) => takaSamaNazwa(plik, nazwa)) ?? pliki.find((plik) => dlaPorownania(plik) === wzor) ?? null;
 }
 
-// Czy to plik "przed". Liczy się miejsce "przed_": na początku nazwy, za "EDYCJA_" albo gdziekolwiek w nazwie bez
-// "EDYCJA_" (nazwyWersjiPrzed() tworzy tylko takie nazwy). "przed_" stojące przed "EDYCJA_" to opis zdjęcia "po",
-// np. sesja_przed_slubem_EDYCJA_DSC1.jpg.
-const czyPlikPrzed = (nazwa) => /^przed_/i.test(nazwa) || /przed_/i.test(nazwa.replace(/^.*EDYCJA_/i, ''));
+// Czy to plik "przed". Liczy się miejsce "przed_": na początku nazwy, tuż przed numerem DSC, za "EDYCJA_" albo
+// gdziekolwiek w nazwie bez "EDYCJA_" — takie nazwy tworzy nazwyWersjiPrzed(). W innym miejscu przed "EDYCJA_"
+// to opis zdjęcia "po", np. sesja_przed_slubem_EDYCJA_DSC1.jpg.
+const czyPlikPrzed = (nazwa) =>
+  /^przed_|przed_DSC_?\d/i.test(nazwa) || /przed_/i.test(nazwa.replace(/^.*EDYCJA_/i, ''));
 
 // Do R2 wysyłamy tylko JPG: tylko ten format umiemy wyczyścić bez ponownej kompresji
 // (wyczyscExifDoR2 niżej). Jedna reguła dla wyboru plików, czyszczenia i --podmien.
@@ -321,7 +322,7 @@ export function plikiPrzedBezPary(zdjecia, nazwyPo) {
   const wynik = [];
   for (const plik of zdjecia) {
     if (czyPlikPrzed(plik) && !oczekiwane.has(dlaPorownania(plik))) {
-      // Podpowiedź: dawny sposób ("przed_" na początku albo za "EDYCJA_") — "po" to nazwa bez tego "przed_"; obecny —
+      // Podpowiedź: dawny sposób ("przed_" na początku albo "EDYCJA_" w nazwie) — "po" to nazwa bez tego "przed_"; obecny —
       // "EDYCJA_" w miejscu "PRZED_". Poza początkiem nazwy liczy się ostatnie "przed_": wcześniejsze to opis.
       const pasujacePo = /^przed_/i.test(plik)
         ? plik.replace(/^przed_/i, '')
@@ -470,7 +471,7 @@ export function ostrzezenieOLimicieWyroznionych(wiersze) {
   if (ile <= LIMIT_WYROZNIONYCH) return [];
   return [
     `   ⚠️  Wyróżnionych zdjęć jest ${ile} (bez zdjęcia z pierwszego ekranu), a w "Wybranych pracach" mieści się ${LIMIT_WYROZNIONYCH}.`,
-    `   Strona pokaże pierwsze ${LIMIT_WYROZNIONYCH} wyróżnionych z listy wyżej, reszty nie. Żeby wybrać inne, uruchom --wyroznij jeszcze raz i wpisz mniej numerów.`,
+    `   Strona pokaże z nich pierwsze ${LIMIT_WYROZNIONYCH} w kolejności z listy wyżej, reszty nie. Żeby wybrać inne, uruchom --wyroznij jeszcze raz i wpisz mniej numerów.`,
   ];
 }
 

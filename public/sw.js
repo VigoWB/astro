@@ -2,7 +2,7 @@
 //
 // Co robi:
 // - przy instalacji zapisuje w pamięci przeglądarki podstrony, stronę offline,
-//   ikony i czcionki;
+//   favicon, manifest i czcionki;
 // - strony HTML pobiera najpierw z sieci (świeża treść po każdym deployu), ale
 //   gdy sieć milczy dłużej niż LIMIT_SIECI_MS, pokazuje zapisaną kopię;
 // - gdy serwer odpowie błędem (5xx), a strona jest w pamięci, pokazuje zapisaną kopię;
@@ -13,10 +13,11 @@
 // inaczej odwiedzający zostaną przy starej kopii. Dotyczy to też plików bez hasha
 // w nazwie (ikony, czcionki, offline.css) — te odświeżają się tylko razem z CACHE_NAME.
 //
-// Obsługujemy tylko zapytania do naszej domeny. Zdjęcia galerii Astro robi przy
-// buildzie do /_astro/, więc strona nie pobiera niczego z R2.
+// Obsługujemy tylko zapytania do naszej domeny, bez plików spod /cdn-cgi/, które dokłada
+// tam Cloudflare. Zdjęcia galerii Astro robi przy buildzie do /_astro/, więc strona nie
+// pobiera niczego z R2.
 
-const CACHE_NAME = 'foto-v20';
+const CACHE_NAME = 'foto-v21';
 const LIMIT_SIECI_MS = 4000;
 
 const OFFLINE_URL = '/offline.html';
@@ -32,6 +33,14 @@ const WAZNE = [OFFLINE_URL, '/offline.css'];
 // Przy instalacji zapisujemy sam HTML podstron z tej listy, bez ich plików z /_astro/
 // (zdjęcia, style, skrypty) — te trafiają do pamięci dopiero przy wizycie na stronie.
 // Nieodwiedzona podstrona otworzy się offline bez części zdjęć, stylów albo skryptów.
+// „Odwiedzona” znaczy: otwarta, gdy worker już działał. Przy pierwszym wejściu worker przejmuje
+// stronę dopiero po jej wczytaniu, więc plików z /_astro/ pobranych wcześniej (style, skrypty,
+// zdjęcia z góry strony) nie zapisuje. Offline zaraz potem są one dostępne tylko dopóty, dopóki
+// przeglądarka trzyma je w zwykłej pamięci (HTTP).
+//
+// Nie ma tu plików, których strona nie wyświetla: og-default.jpg czytają roboty, a ikony PNG
+// są potrzebne przy dodawaniu strony do ekranu głównego, czyli z siecią. Każdy odwiedzający
+// pobierałby je na zapas (ok. 85 KB).
 const POZOSTALE = [
   '/',
   '/galeria/',
@@ -41,11 +50,6 @@ const POZOSTALE = [
   '/polityka-prywatnosci/',
   '/manifest.webmanifest',
   '/favicon.svg',
-  '/og-default.jpg',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/icon-192-maskable.png',
-  '/icon-512-maskable.png',
   '/fonts/noto-sans-latin.woff2',
   '/fonts/noto-sans-polskie-znaki.woff2',
 ];
@@ -182,7 +186,14 @@ self.addEventListener('fetch', (event) => {
 
   // Wysyłka formularza, Turnstile, analityka i inne domeny — zostają przy przeglądarce.
   if (request.method !== 'GET') return;
-  if (new URL(request.url).origin !== location.origin) return;
+  const adres = new URL(request.url);
+  if (adres.origin !== location.origin) return;
+
+  // Pliki spod /cdn-cgi/ dokłada na naszej domenie sam Cloudflare (np. skrypt, który odkodowuje adres e-mail,
+  // albo wykrywanie botów). Część nie ma hasha w nazwie, a obsluzZasob bierze pliki najpierw z pamięci, więc
+  // stara wersja zostałaby u odwiedzającego aż do zmiany CACHE_NAME. Nawigacje pod /cdn-cgi/ (link z ukrytym
+  // adresem e-mail) obsługujemy dalej: bez sieci pokazują stronę offline, a nie błąd przeglądarki.
+  if (request.mode !== 'navigate' && adres.pathname.startsWith('/cdn-cgi/')) return;
 
   event.respondWith(request.mode === 'navigate' ? obsluzNawigacje(event) : obsluzZasob(event));
 });

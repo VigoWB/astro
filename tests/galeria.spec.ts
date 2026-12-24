@@ -162,16 +162,8 @@ test.describe('Galeria', () => {
 		});
 	}
 
-	test('zmiana filtra idzie płynnym przejściem (View Transitions), a po nim nic nie ma nazwy przejścia', async ({ page }) => {
-		const [kategoria] = await nazwyKategorii(page);
-		expect(kategoria, 'Pasek filtrów bez kategorii — dane testowe je mają, więc zgubiła je strona (sprawdź Galeria.astro i kategorie.ts)').toBeTruthy();
-		test.skip(!(await page.evaluate(() => 'startViewTransition' in document)), 'Przeglądarka bez View Transitions');
-		await liczPrzejscia(page);
-
-		await przyciskFiltra(page, kategoria).click();
-		await expect(przyciskFiltra(page, kategoria)).toHaveAttribute('aria-pressed', 'true');
-		await expect(page.locator('html')).toHaveAttribute('data-przejscia', '1');
-		// Nazwy (view-transition-name) są potrzebne tylko w trakcie przejścia — potem znikają.
+	// Czeka, aż po View Transitions znikną nazwy przejść (view-transition-name) — są potrzebne tylko w trakcie przejścia.
+	async function poczekajNaKoniecPrzejscia(page: Page) {
 		await expect
 			.poll(() =>
 				page.evaluate(
@@ -182,6 +174,37 @@ test.describe('Galeria', () => {
 				)
 			)
 			.toBe(0);
+	}
+
+	test('zmiana filtra idzie płynnym przejściem (View Transitions), a po nim nic nie ma nazwy przejścia', async ({ page }) => {
+		const [kategoria] = await nazwyKategorii(page);
+		expect(kategoria, 'Pasek filtrów bez kategorii — dane testowe je mają, więc zgubiła je strona (sprawdź Galeria.astro i kategorie.ts)').toBeTruthy();
+		test.skip(!(await page.evaluate(() => 'startViewTransition' in document)), 'Przeglądarka bez View Transitions');
+		await liczPrzejscia(page);
+
+		await przyciskFiltra(page, kategoria).click();
+		await expect(przyciskFiltra(page, kategoria)).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.locator('html')).toHaveAttribute('data-przejscia', '1');
+		await poczekajNaKoniecPrzejscia(page);
+	});
+
+	// Każde kolejne kliknięcie pomija trwające przejście. Bez przejscie.ready.catch() w Galeria.astro w konsoli zostaje wtedy
+	// czerwony błąd (AbortError). Wszystkie kliknięcia w jednym kroku skryptu — z przerwami przejścia zdążyłyby się skończyć.
+	test('szybkie kliknięcia w filtry nie zostawiają błędów w konsoli', async ({ page }) => {
+		test.skip(!(await page.evaluate(() => 'startViewTransition' in document)), 'Przeglądarka bez View Transitions');
+		const bledy: string[] = [];
+		page.on('pageerror', (blad) => bledy.push(blad.message));
+		await liczPrzejscia(page);
+		const przyciski = page.getByTestId('gallery-filters').getByRole('button');
+		const ile = await przyciski.count();
+		expect(ile, 'Za mało przycisków filtrów, żeby jedno przejście przerwało drugie — dane testowe mają więcej kategorii').toBeGreaterThan(1);
+
+		await przyciski.evaluateAll((lista) => lista.forEach((przycisk) => (przycisk as HTMLElement).click()));
+
+		await expect(przyciski.last()).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.locator('html'), 'Nie każde kliknięcie zaczęło przejście — test niczego by nie sprawdził').toHaveAttribute('data-przejscia', String(ile));
+		await poczekajNaKoniecPrzejscia(page);
+		expect(bledy, 'Błędy na stronie po szybkiej zmianie filtrów').toEqual([]);
 	});
 
 	test('przy ograniczonym ruchu filtr zmienia się od razu, bez przejścia', async ({ page }) => {
@@ -784,7 +807,7 @@ test.describe('Galeria', () => {
 	});
 
 	// Ogłoszenie dla czytnika ekranu: po każdej zmianie zdjęcia czytnik mówi „Zdjęcie 2 z N: opis” (aria-live), bo sam licznik
-	// i podpis nie są ogłaszane. Format jest w Galeria.astro (lightboxOgloszenie.textContent).
+	// i podpis nie są ogłaszane. Format jest w Galeria.astro (oglosZdjecie).
 	test('lightbox: ogłoszenie dla czytnika ekranu mówi „Zdjęcie X z N: opis” i zmienia się razem ze zdjęciem', async ({ page }) => {
 		const lista = widoczneKarty(page);
 		const ile = await lista.count();
@@ -802,6 +825,31 @@ test.describe('Galeria', () => {
 
 		await page.keyboard.press('ArrowRight');
 		await expect(ogloszenie).toHaveText(`Zdjęcie 2 z ${ile}: ${opisDrugiego}`);
+	});
+
+	// Czytnik ekranu czyta tylko zmiany w regionie, który już jest widoczny. Dlatego zaraz po kliknięciu w kartę (ten sam krok
+	// skryptu, zanim minie opóźnienie z oglosZdjecie) region ma być widoczny i jeszcze pusty, a tekst ma dojść dopiero potem.
+	test('lightbox: ogłoszenie o pierwszym zdjęciu trafia do regionu, który już jest widoczny, a zamknięcie go czyści', async ({ page }) => {
+		const lista = widoczneKarty(page);
+		const ile = await lista.count();
+		expect(ile, 'Za mało widocznych zdjęć — dane testowe mają ich więcej, więc strona je gubi (sprawdź Galeria.astro)').toBeGreaterThanOrEqual(2);
+		const opis = (await lista.first().getAttribute('data-opis')) ?? '';
+		expect(opis, 'Pierwsze zdjęcie bez opisu — dane testowe go mają').not.toBe('');
+		const ogloszenie = page.locator('#lightbox-ogloszenie');
+
+		// Dwa razy: przy drugim otwarciu w regionie mógłby zostać tekst z pierwszego.
+		for (const otwarcie of ['pierwsze', 'drugie']) {
+			const zarazPoKliknieciu = await lista.first().evaluate((karta) => {
+				(karta as HTMLElement).click();
+				const region = document.getElementById('lightbox-ogloszenie')!;
+				return { widoczny: region.getClientRects().length > 0, tekst: region.textContent };
+			});
+			expect(zarazPoKliknieciu, `${otwarcie} otwarcie: zaraz po kliknięciu region ma być widoczny i pusty`).toEqual({ widoczny: true, tekst: '' });
+			await expect(ogloszenie).toHaveText(`Zdjęcie 1 z ${ile}: ${opis}`);
+
+			await page.keyboard.press('Escape');
+			await expect(ogloszenie).toHaveText('');
+		}
 	});
 
 	// Podpis z danych aparatu (EXIF) w podglądzie: tekst składa formatujExif() (src/lib/exif.ts) z pola `exif` zdjęcia,

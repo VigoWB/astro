@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { kluczZnak as kluczZnakSkryptu } from "../../scripts/sync-images-funkcje.mjs";
 import daneTestowe from "../dane/galeria.json";
 
-// src/lib/galeria.ts przy buildzie: pyta R2 o każdy plik (HEAD), wybiera wersję ze znakiem wodnym
-// albo czysty oryginał, dopisuje do adresu wersję z ETag i zleca webp do lightboksa.
+// src/lib/galeria.ts przy buildzie: pyta R2 o każdy plik (HEAD), miniaturę robi z czystego oryginału, a lightbox z kopii
+// ze znakiem wodnym (bez niej przerywa build), dopisuje do adresu wersję z ETag i zleca webp do lightboksa.
 // Tu R2 to atrapa `fetch`, a astro:assets — atrapa getImage() i inferRemoteSize(); dane zdjęć są podstawione.
 
 vi.mock("astro:assets", () => ({
@@ -31,6 +32,11 @@ function zdjecie(zmiany: Record<string, unknown> = {}) {
 		exif: { iso: null, przyslona: null, ogniskowa: null, czasNaswietlania: null, dataWykonania: null, make: null, model: null, lensModel: null },
 		...zmiany,
 	};
+}
+
+// sizes lightboksa dla proporcji zdjęcia (szerokość / wysokość, trzy miejsca po przecinku) — tekst jak w galeria.ts.
+function oczekiwaneSizes(proporcje: string) {
+	return `(min-width: 48rem) min(calc(100vw - 2rem), calc((100dvh - 10rem) * ${proporcje})), min(calc(100vw - 2rem), calc((100dvh - 15rem) * ${proporcje}))`;
 }
 
 type Odpowiedz = { status: number; naglowki?: Record<string, string> } | Error;
@@ -121,17 +127,20 @@ describe("wczytajZdjecia()", () => {
 		expect(z.lightbox.po).toMatchObject({ szerokosc, wysokosc });
 	});
 
-	test("brak wersji ze znakiem (404) → czysty oryginał i ostrzeżenie z podpowiedzią", async () => {
-		atrapaR2((adres) => (adres.includes("/znak/") ? { status: 404 } : { status: 200, naglowki: { etag: ETAG } }));
+	test("brak wersji ze znakiem (404) → build przerwany z nazwą zdjęcia, a czysty oryginał nie trafia do lightboksa", async () => {
+		atrapaR2((adres) => (adres.endsWith("/znak/DSC_1.jpg") ? { status: 404 } : { status: 200, naglowki: { etag: ETAG } }));
 		const { galeria, getImage } = await wczytaj([zdjecie()]);
-		await galeria.wczytajZdjecia();
+		getImage.mockClear();
+		const obietnica = galeria.wczytajZdjecia();
 
-		expect(getImage).toHaveBeenCalledWith(expect.objectContaining({ src: `${R2}/zdjecia/DSC_1.jpg?v=${WERSJA}` }));
-		expect(ostrzezenia).toHaveBeenCalledWith(expect.stringContaining("npm run sync-images -- --podmien DSC_1.jpg"));
+		await expect(obietnica).rejects.toThrow("nie ma kopii ze znakiem wodnym dla DSC_1.jpg");
+		await expect(obietnica).rejects.toThrow("npm run sync-images -- --podmien DSC_1.jpg");
+		for (const [opcje] of getImage.mock.calls) expect(String(opcje.src)).not.toContain("/zdjecia/");
 	});
 
-	// Tylko 404 oznacza „pliku nie ma” (zapasowy adres). Każda inna odpowiedź niż 2xx przerywa build — także 403
-	// (brak uprawnień) i 429 (limit zapytań): inaczej chwilowa awaria R2 po cichu wypuściłaby zdjęcia bez znaku wodnego.
+	// Tylko 404 oznacza „pliku nie ma” (przy kopii ze znakiem build przerywa się z nazwą zdjęcia, przy czystym „po” zostaje
+	// adres bez wersji). Każda inna odpowiedź niż 2xx przerywa build od razu — także 403 (brak uprawnień) i 429 (limit
+	// zapytań): inaczej chwilowa awaria R2 po cichu wypuściłaby zdjęcia bez znaku wodnego.
 	test.each([500, 403, 429])("R2 zwraca błąd (%i) → build przerwany", async (status) => {
 		atrapaR2(() => ({ status }));
 		const { galeria } = await wczytaj([zdjecie()]);
@@ -218,33 +227,32 @@ describe("wczytajZdjecia()", () => {
 		await expect(galeria.wczytajZdjecia()).rejects.toThrow('nie mogę pobrać wersji "przed" dla DSC_1.jpg');
 	});
 
-	// Zapasowe adresy (zdjęcia dodane przed znakiem wodnym). Tylko 404 uruchamia zapas; build się nie przerywa, a log podpowiada --podmien.
-	test("brak „przed” ze znakiem (404) → wymiary i lightbox z czystego „przed”, z jego wersją, i ostrzeżenie", async () => {
-		const zapytania = atrapaR2((adres) => (adres.includes("/znak/przed_") ? { status: 404 } : { status: 200, naglowki: { etag: ETAG } }));
-		const { galeria, getImage, inferRemoteSize } = await wczytaj([zdjecie({ kluczPrzed: "zdjecia/przed_DSC_1.jpg" })]);
-		inferRemoteSize.mockResolvedValueOnce({ width: 2000, height: 3000, format: "jpg" });
-		const [z] = await galeria.wczytajZdjecia();
+	// Brak kopii ze znakiem wodnym (404 pod znak/…) przerywa build: czysty oryginał nie może trafić do lightboksa.
+	// Komunikat podaje naprawę przez --podmien.
+	test("brak „przed” ze znakiem (404) → build przerwany z nazwą zdjęcia, a czysty oryginał nie trafia do lightboksa", async () => {
+		atrapaR2((adres) => (adres.endsWith("/znak/przed_DSC_1.jpg") ? { status: 404 } : { status: 200, naglowki: { etag: ETAG } }));
+		const { galeria, getImage } = await wczytaj([zdjecie({ kluczPrzed: "zdjecia/przed_DSC_1.jpg" })]);
+		getImage.mockClear();
+		const obietnica = galeria.wczytajZdjecia();
 
-		// Czysty „przed” został sprawdzony w R2 (HEAD) i to jego adres z wersją poszedł do wymiarów i do getImage().
-		expect(zapytania.some((zapytanie) => zapytanie.startsWith(`HEAD ${R2}/zdjecia/przed_DSC_1.jpg?sprawdz=`))).toBe(true);
-		expect(inferRemoteSize).toHaveBeenCalledWith(`${R2}/zdjecia/przed_DSC_1.jpg?v=${WERSJA}`);
-		expect(getImage).toHaveBeenCalledWith(expect.objectContaining({ src: `${R2}/zdjecia/przed_DSC_1.jpg?v=${WERSJA}` }));
-		expect(z.lightbox.przed).toMatchObject({ szerokosc: 1280, wysokosc: 1920 });
-		expect(ostrzezenia).toHaveBeenCalledWith(expect.stringContaining('brak wersji "przed" ze znakiem wodnym dla DSC_1.jpg'));
+		await expect(obietnica).rejects.toThrow("nie ma kopii ze znakiem wodnym dla DSC_1.jpg");
+		await expect(obietnica).rejects.toThrow("npm run sync-images -- --podmien DSC_1.jpg");
+		for (const [opcje] of getImage.mock.calls) expect(String(opcje.src)).not.toContain("/zdjecia/");
 	});
 
-	test("brak czystego „po” (404) → adres bez wersji, także jako zapas dla lightboksa, i ostrzeżenie", async () => {
-		atrapaR2(() => ({ status: 404 })); // nie ma ani czystego oryginału, ani wersji ze znakiem
+	test("brak czystego „po” (404) → miniatura dostaje adres bez wersji, a lightbox dalej idzie z kopii ze znakiem", async () => {
+		atrapaR2((adres) => (adres.includes("/zdjecia/") ? { status: 404 } : { status: 200, naglowki: { etag: ETAG } }));
 		const { galeria, getImage } = await wczytaj([zdjecie()]);
+		getImage.mockClear();
 		const [z] = await galeria.wczytajZdjecia();
 
 		// Bez ETag-u nie ma wersji: zostaje goły adres (build i tak przerwie się później na miniaturze).
 		expect(z.po.src).toBe(`${R2}/zdjecia/DSC_1.jpg`);
-		expect(getImage).toHaveBeenCalledWith(expect.objectContaining({ src: `${R2}/zdjecia/DSC_1.jpg` }));
-		expect(ostrzezenia).toHaveBeenCalledWith(expect.stringContaining("npm run sync-images -- --podmien DSC_1.jpg"));
+		expect(getImage).toHaveBeenCalledWith(expect.objectContaining({ src: `${R2}/znak/DSC_1.jpg?v=${WERSJA}` }));
 	});
 
-	// sizes lightboksa: min(szerokość okna minus margines, wysokość okna minus 10rem razy proporcje zdjęcia).
+	// sizes lightboksa: min(szerokość okna minus margines, wysokość okna minus zapas razy proporcje zdjęcia). Zapas: od md
+	// (48rem) 10rem, na węższym ekranie 15rem.
 	// Proporcje to szerokość / wysokość z trzema miejscami po przecinku — odwrócone dałyby zdjęciu złą szerokość na dużym ekranie.
 	// Oczekiwane teksty liczone ręcznie z wymiarów (3000/2000 = 1,5; 2000/3000 ≈ 0,667), nie funkcją z galeria.ts.
 	test.each([
@@ -255,7 +263,7 @@ describe("wczytajZdjecia()", () => {
 		atrapaR2();
 		const { galeria } = await wczytaj([zdjecie({ szerokosc, wysokosc })]);
 		const [z] = await galeria.wczytajZdjecia();
-		expect(z.lightbox.po.sizes).toBe(`min(calc(100vw - 2rem), calc((100dvh - 10rem) * ${proporcje}))`);
+		expect(z.lightbox.po.sizes).toBe(oczekiwaneSizes(proporcje));
 	});
 
 	test("sizes lightboksa „przed” liczy się z wymiarów pliku „przed”, a nie „po”", async () => {
@@ -263,8 +271,25 @@ describe("wczytajZdjecia()", () => {
 		const { galeria, inferRemoteSize } = await wczytaj([zdjecie({ szerokosc: 3000, wysokosc: 2000, kluczPrzed: "zdjecia/przed_DSC_1.jpg" })]);
 		inferRemoteSize.mockResolvedValueOnce({ width: 2000, height: 3000, format: "jpg" });
 		const [z] = await galeria.wczytajZdjecia();
-		expect(z.lightbox.po.sizes).toBe("min(calc(100vw - 2rem), calc((100dvh - 10rem) * 1.500))");
-		expect(z.lightbox.przed?.sizes).toBe("min(calc(100vw - 2rem), calc((100dvh - 10rem) * 0.667))");
+		expect(z.lightbox.po.sizes).toBe(oczekiwaneSizes("1.500"));
+		expect(z.lightbox.przed?.sizes).toBe(oczekiwaneSizes("0.667"));
+	});
+
+	// Zapas wysokości jest wpisany w dwóch miejscach: w klasach max-h zdjęcia (Galeria.astro) i w sizes (galeria.ts).
+	test("zapas wysokości w sizes jest taki sam jak w klasach max-h zdjęcia w Galeria.astro", async () => {
+		const komponent = readFileSync(new URL("../../src/components/Galeria.astro", import.meta.url), "utf8");
+		const zdjecieLightboxa = komponent.match(/<img\s[^>]*id="lightbox-img"[^>]*>/)?.[0] ?? "";
+		const naWaskim = zdjecieLightboxa.match(/(?<![\w:-])max-h-\[calc\(100dvh-(\d+(?:\.\d+)?)rem\)\]/)?.[1];
+		const odMd = zdjecieLightboxa.match(/(?<![\w-])md:max-h-\[calc\(100dvh-(\d+(?:\.\d+)?)rem\)\]/)?.[1];
+		expect(naWaskim, "nie znalazłem klasy max-h-[calc(100dvh-…rem)] elementu #lightbox-img w Galeria.astro").toBeDefined();
+		expect(odMd, "nie znalazłem klasy md:max-h-[calc(100dvh-…rem)] elementu #lightbox-img w Galeria.astro").toBeDefined();
+
+		atrapaR2();
+		const { galeria } = await wczytaj([zdjecie()]);
+		const [z] = await galeria.wczytajZdjecia();
+		// W sizes pierwszy jest wpis od md („(min-width: 48rem) …”), drugi dla węższych ekranów.
+		const wSizes = [...z.lightbox.po.sizes.matchAll(/100dvh - (\d+(?:\.\d+)?)rem/g)].map((m) => m[1]);
+		expect(wSizes).toEqual([odMd, naWaskim]);
 	});
 
 	test("bez PUBLIC_R2_URL build kończy się jasnym błędem", async () => {

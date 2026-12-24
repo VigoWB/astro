@@ -12,12 +12,14 @@
 export const MAKS_DLUGOSC_OPISU = 200;
 
 // Znaki niewidoczne, które w opisie z adresu służą tylko do oszukiwania oka (tekst wygląda inaczej, niż jest):
+// U+034F (łącznik grafemów), U+061C (arabski znacznik kierunku), U+180E (mongolski separator samogłosek),
 // U+200B (spacja zerowej szerokości), U+200E–U+200F (znaczniki kierunku), U+202A–U+202E (osadzanie i nadpisywanie
-// kierunku), U+2060–U+2064 (łącznik słów, niewidoczne operatory), U+2066–U+2069 (izolacja kierunku) i znaki tagów
-// U+E0000–U+E007F. To wąska lista, a nie cała kategoria \p{Cf}: ZWJ (U+200D, skleja emoji złożone, np. 👨\u200D👩\u200D👧),
-// U+200C i miękki łącznik (U+00AD) zostają. Uwaga: znaki tagów są też w flagach Anglii i Szkocji — taka flaga
-// w opisie traci część znaków (do przyjęcia).
-const ZNAKI_NIEWIDOCZNE = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
+// kierunku), U+2060–U+2064 (łącznik słów, niewidoczne operatory), U+2066–U+2069 (izolacja kierunku),
+// U+FE00–U+FE0F (selektory wariantu) i znaki tagów U+E0000–U+E007F. To wąska lista, a nie cała kategoria \p{Cf}: ZWJ
+// (U+200D, skleja emoji złożone, np. 👨\u200D👩\u200D👧), U+200C i miękki łącznik (U+00AD) zostają. Uwaga: znaki tagów są
+// też w flagach Anglii i Szkocji — taka flaga w opisie traci część znaków (do przyjęcia). Selektor U+FE0F jest też w
+// części emoji (np. czerwone serce) — takie emoji w opisie może wyglądać prościej (do przyjęcia).
+const ZNAKI_NIEWIDOCZNE = /[\u034F\u061C\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\u{E0000}-\u{E007F}]/gu;
 
 // Opis w jednej linii, bez znaków sterujących i niewidocznych, ucięty do MAKS_DLUGOSC_OPISU znaków.
 // Znaki niewidoczne znikają NAJPIERW (zamiana na pusty tekst, a nie na spację: „Złoty\u200Bzegarek” to „Złotyzegarek”),

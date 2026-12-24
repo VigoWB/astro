@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 // .github/workflows/ci.yml: etap „wynik” jest wymaganym sprawdzeniem w regule gałęzi `main`. Jeśli jakiś etap
 // nie jest w jego `needs`, GitHub go nie pilnuje: etap może paść, a „Wynik” zostanie zielony i PR da się scalić.
@@ -8,6 +8,13 @@ import { describe, expect, test } from "vitest";
 // `if: always()` — bez tego po błędzie wcześniejszego etapu zostałby pominięty (a pominięty GitHub liczy jako sukces).
 // Plik czytamy jako tekst (bez paczki do YAML-a), więc test zna tylko układ z tego pliku: etapy pod `jobs:`
 // z wcięciem 2 spacji, ich pola z wcięciem 4 spacji. Inny układ daje czytelny błąd, a nie ciche przejście.
+//
+// Plik pilnuje też, żeby zielony „Wynik” znaczył, że wszystko naprawdę zostało sprawdzone:
+// a) każdy etap uruchamia swoje polecenia w całości, bez dopisków w rodzaju `--project=chromium` albo `|| true`,
+// b) w ci.yml nie ma `continue-on-error` (krok z nim jest zielony mimo błędu),
+// c) progi wydajności i dostępności w lighthouserc.json nie są obniżone ani zamienione na ostrzeżenia,
+// d) skrypty sprawdzania i testów w package.json nie gubią żadnego etapu,
+// e) vitest.config.ts sprząta po każdym teście (inaczej atrapa z jednego testu przechodzi do następnych).
 
 const SCIEZKA_CI = ".github/workflows/ci.yml";
 const ETAP_KONCOWY = "wynik";
@@ -28,8 +35,14 @@ function bezCudzyslowu(tekst: string): string {
 	return tekst.trim().replace(/^['"]|['"]$/g, "").trim();
 }
 
-/** Rozbiera tekst pliku ci.yml. Gdy układ jest inny niż oczekiwany, rzuca błąd z opisem, co poprawić. */
-function rozbierzCi(tekst: string): UkladCi {
+interface Etap {
+	nazwa: string;
+	/** Linie pod nazwą etapu, z oryginalnym wcięciem. */
+	linie: string[];
+}
+
+/** Dzieli sekcję `jobs:` na etapy. Gdy sekcji nie ma, rzuca błąd. */
+function podzielNaEtapy(tekst: string): Etap[] {
 	const linie = tekst.split(/\r?\n/);
 
 	const start = linie.findIndex((linia) => /^jobs:\s*(#.*)?$/.test(linia));
@@ -46,12 +59,36 @@ function rozbierzCi(tekst: string): UkladCi {
 		sekcja.push(linia);
 	}
 
-	const etapy: { nazwa: string; linie: string[] }[] = [];
+	const etapy: Etap[] = [];
 	for (const linia of sekcja) {
 		const klucz = linia.match(/^ {2}([\w-]+):\s*(#.*)?$/);
 		if (klucz) etapy.push({ nazwa: klucz[1], linie: [] });
 		else etapy.at(-1)?.linie.push(linia);
 	}
+	return etapy;
+}
+
+/**
+ * Całe wartości pól `run:` w etapie, bez komentarza z tej samej linii. Wartość, która ciągnie się w głębiej wciętych
+ * liniach, jest doklejana — inaczej dopisek w następnej linii (np. `--project=chromium`) zostałby niezauważony.
+ */
+function poleceniaEtapu(linie: string[]): string[] {
+	return linie.flatMap((linia, numer) => {
+		const pole = linia.match(/^(\s*(?:- )?)run:(.*)$/);
+		if (!pole) return [];
+		const wartosc = [bezKomentarza(pole[2])];
+		for (const nastepna of linie.slice(numer + 1)) {
+			if (/^\s*(#.*)?$/.test(nastepna)) continue;
+			if (nastepna.search(/\S/) <= pole[1].length) break;
+			wartosc.push(nastepna.trim());
+		}
+		return [wartosc.join(" ")];
+	});
+}
+
+/** Rozbiera tekst pliku ci.yml. Gdy układ jest inny niż oczekiwany, rzuca błąd z opisem, co poprawić. */
+function rozbierzCi(tekst: string): UkladCi {
+	const etapy = podzielNaEtapy(tekst);
 
 	const wynik = etapy.find((etap) => etap.nazwa === ETAP_KONCOWY);
 	if (!wynik) {
@@ -150,5 +187,102 @@ describe("czytanie ci.yml (próbki)", () => {
 		{ opis: "lista w nawiasach w kilku liniach", tekst: "jobs:\n  a:\n    name: A\n  wynik:\n    needs: [a,\n      b]\n", blad: /w jednej linii/ },
 	])("zły układ ($opis) daje czytelny błąd", ({ tekst, blad }) => {
 		expect(() => rozbierzCi(tekst)).toThrow(blad);
+	});
+});
+
+/** Plik z katalogu głównego projektu jako tekst. */
+const czytajPlik = (sciezka: string) => readFileSync(join(process.cwd(), sciezka), "utf8");
+
+// Polecenia, które każdy etap musi uruchomić. Każde ma być całą wartością pola `run:`.
+const POLECENIA_ETAPOW: Record<string, string[]> = {
+	jednostkowe: ["npm run check", "npm run test:jednostkowe"],
+	integracyjne: ["npm run test:integracyjne"],
+	e2e: ["npm run build:testy", "npx playwright test"],
+	build: ["npm run build", "npx lhci autorun"],
+};
+
+describe(`${SCIEZKA_CI}: etapy naprawdę sprawdzają`, () => {
+	test("każdy etap uruchamia swoje polecenia w całości, bez dopisków", () => {
+		const etapy = podzielNaEtapy(czytajPlik(SCIEZKA_CI));
+		const braki = Object.entries(POLECENIA_ETAPOW).flatMap(([nazwa, wymagane]) => {
+			const sa = poleceniaEtapu(etapy.find((etap) => etap.nazwa === nazwa)?.linie ?? []);
+			const spis = sa.map((polecenie) => `„${polecenie}”`).join(", ") || "—";
+			return wymagane
+				.filter((polecenie) => !sa.includes(polecenie))
+				.map((polecenie) => `Etap „${nazwa}”: brakuje „run: ${polecenie}”. Są tam: ${spis}.`);
+		});
+		expect(braki, `${SCIEZKA_CI}:\n${braki.join("\n")}`).toEqual([]);
+	});
+
+	test("nie ma `continue-on-error`", () => {
+		const linie = czytajPlik(SCIEZKA_CI)
+			.split(/\r?\n/)
+			.filter((linia) => !/^\s*#/.test(linia))
+			.map(bezKomentarza)
+			.filter((linia) => /\bcontinue-on-error["']?\s*:/.test(linia));
+		expect(linie, `${SCIEZKA_CI}: krok albo etap z „continue-on-error” jest zielony mimo błędu — usuń ten klucz`).toEqual([]);
+	});
+
+	test("polecenie ciągnące się w następnych liniach czytane jest w całości (próbka)", () => {
+		const etap = [
+			"    steps:",
+			"      - run: npm run check   # komentarz",
+			"      - name: Testy",
+			"        run: npx playwright test",
+			"          --project=chromium",
+			"        env:",
+			"          A: b",
+		];
+		expect(poleceniaEtapu(etap)).toEqual(["npm run check", "npx playwright test --project=chromium"]);
+	});
+});
+
+describe("lighthouserc.json: progi blokują scalenie", () => {
+	const { assertions } = JSON.parse(czytajPlik("lighthouserc.json")).ci.assert as {
+		assertions: Record<string, [string, { minScore: number }] | undefined>;
+	};
+
+	test("wydajność: „error” i co najmniej 0.9", () => {
+		const [poziom, opcje] = assertions["categories:performance"] ?? [];
+		expect(poziom, "lighthouserc.json, categories:performance: poziom ma być „error” (ostrzeżenie nie blokuje scalenia)").toBe("error");
+		expect(opcje?.minScore, "lighthouserc.json, categories:performance: minScore ma być co najmniej 0.9").toBeGreaterThanOrEqual(0.9);
+	});
+
+	test("dostępność: „error” i 1", () => {
+		const [poziom, opcje] = assertions["categories:accessibility"] ?? [];
+		expect(poziom, "lighthouserc.json, categories:accessibility: poziom ma być „error” (ostrzeżenie nie blokuje scalenia)").toBe("error");
+		expect(opcje?.minScore, "lighthouserc.json, categories:accessibility: minScore ma być 1").toBe(1);
+	});
+});
+
+describe("package.json: skrypty testów", () => {
+	const SKRYPTY = {
+		check: "astro check",
+		"test:jednostkowe": "vitest run --project jednostkowe",
+		"test:integracyjne": "vitest run --project integracyjne",
+		"test:e2e": "npm run build:testy && playwright test",
+		test: "npm run check && npm run test:jednostkowe && npm run test:integracyjne && npm run test:e2e",
+	};
+
+	test("`npm test` i jego etapy to dokładnie te polecenia", () => {
+		const { scripts } = JSON.parse(czytajPlik("package.json")) as { scripts: Record<string, string | undefined> };
+		const sa = Object.fromEntries(Object.keys(SKRYPTY).map((nazwa) => [nazwa, scripts[nazwa]]));
+		expect(sa, "package.json, „scripts”: polecenie sprawdzania albo testów jest inne — etap mógł wypaść z `npm test` albo z CI").toEqual(SKRYPTY);
+	});
+});
+
+// Kolejność tych dwóch testów ma znaczenie: pierwszy celowo zostawia po sobie atrapy, a drugi sprawdza,
+// że vitest.config.ts je posprzątał. Stoją na końcu pliku, żeby bez sprzątania nie zepsuły innych testów.
+describe("vitest.config.ts: sprzątanie po teście", () => {
+	test("zostawia po sobie zmienną, atrapę globalną i atrapę console.warn", () => {
+		vi.stubEnv("ZMIENNA_DO_SPRZATNIECIA", "1");
+		vi.stubGlobal("atrapaDoSprzatniecia", "1");
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+	});
+
+	test("w następnym teście nie ma po nich śladu", () => {
+		expect.soft(process.env.ZMIENNA_DO_SPRZATNIECIA, "Zmienna z poprzedniego testu została — vitest.config.ts: `unstubEnvs: true`").toBeUndefined();
+		expect.soft("atrapaDoSprzatniecia" in globalThis, "Atrapa globalna z poprzedniego testu została — vitest.config.ts: `unstubGlobals: true`").toBe(false);
+		expect.soft(vi.isMockFunction(console.warn), "console.warn to dalej atrapa z poprzedniego testu — vitest.config.ts: `restoreMocks: true`").toBe(false);
 	});
 });

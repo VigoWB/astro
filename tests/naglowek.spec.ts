@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { navLinks } from '../src/data/nav.ts';
-import { test, expect, STRONA_404 } from './pomocnicze';
+import { test, expect, STRONA_404, podstawAtrapeTurnstile } from './pomocnicze';
 
 // Nagłówek ma dwa układy (Header.astro): na telefonie i tablecie pasek u góry, który
 // zwija się przy przewijaniu (96 → 60 px), a na komputerze (od 1024 px) pasek boczny.
@@ -452,6 +452,7 @@ test.describe('nagłówek: aria-current', () => {
 
 	for (const link of navLinks) {
 		test(`${link.href}: w obu menu nagłówka tylko „${link.label}” jest aktualną stroną`, async ({ page }) => {
+			await podstawAtrapeTurnstile(page);
 			await page.goto(link.href);
 			for (const nazwaMenu of MENU_NAGLOWKA) {
 				const menu = page.locator(`nav[aria-label="${nazwaMenu}"]`);

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORCJA_GALERII } from '../src/lib/kolejnoscGalerii.ts';
-import { test, expect, kolejnoscNaStronieTestowej, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
+import { test, expect, kolejnoscNaStronieTestowej, podstawAtrapeTurnstile, OPISY_ZE_ZNAKAMI_DO_ZAKODOWANIA } from './pomocnicze';
 
 // Testy idą na stronie zbudowanej z danych testowych (`npm test` → scripts/build-testowy.mjs →
 // dist-testy/), a nie z prawdziwych zdjęć. Ten plik pilnuje dwóch rzeczy:
@@ -36,6 +36,7 @@ test.describe('Dane testowe', () => {
 	});
 
 	test('dane mają wszystkie przypadki potrzebne testom galerii i strony głównej', async ({ page }) => {
+		await podstawAtrapeTurnstile(page);
 		await page.goto('/galeria/');
 		const porcja = Number(await page.locator('#galeria-grid').getAttribute('data-na-strone'));
 		const ileWKategorii = (kategoria: string) => dane.filter((zdjecie) => zdjecie.kategorie.includes(kategoria)).length;
@@ -49,10 +50,14 @@ test.describe('Dane testowe', () => {
 		expect(dane[1].kluczPrzed, 'drugie zdjęcie z wersją „przed” (reset przełącznika po przejściu dalej)').toBeTruthy();
 		expect(dane.some((zdjecie) => !zdjecie.kluczPrzed), 'zdjęcie bez wersji „przed”').toBe(true);
 		expect(dane.filter((zdjecie) => zdjecie.paraSuwaka), 'dokładnie jedna para do suwaka').toHaveLength(1);
+		expect(
+			dane.find((zdjecie) => zdjecie.paraSuwaka)?.wyroznione,
+			'para do suwaka jest też wyróżniona — inaczej test nie zobaczy, że strona główna sama pomija ją w „Wybranych pracach”'
+		).toBe(true);
 		// „Wybrane prace” na stronie głównej: test w tests/galeria.spec.ts porównuje je z wyróżnionymi w danych.
 		expect(
-			dane.filter((zdjecie) => zdjecie.wyroznione).length,
-			'co najmniej 2 zdjęcia z `wyroznione` — przy jednym test „Wybrane prace” nie sprawdziłby kolejności'
+			dane.filter((zdjecie) => zdjecie.wyroznione && !zdjecie.paraSuwaka).length,
+			'co najmniej 2 zdjęcia z `wyroznione` poza parą do suwaka (ta nie trafia do „Wybranych prac”) — przy jednym test „Wybrane prace” nie sprawdziłby kolejności'
 		).toBeGreaterThanOrEqual(2);
 		expect(
 			dane.some((zdjecie) => !zdjecie.wyroznione),

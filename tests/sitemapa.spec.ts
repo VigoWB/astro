@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { APIRequestContext } from '@playwright/test';
 import { test, expect, STRONY, STRONA_404, STRONA_OFFLINE, wczytajStronyPozaSitemapa } from './pomocnicze';
 
@@ -11,11 +13,15 @@ const DOMENA = 'https://balansbieli.pl';
 const pozaSitemapa = wczytajStronyPozaSitemapa();
 const stronyDoPokazania = STRONY.filter((strona) => strona !== STRONA_OFFLINE && strona !== STRONA_404 && !pozaSitemapa.includes(strona));
 
-// Same <loc> stron. Zdjęcia galerii są w <image:loc> (osobny znacznik), więc ten wzorzec ich nie łapie.
-async function adresyStronZSitemapy(request: APIRequestContext): Promise<string[]> {
+async function trescSitemapy(request: APIRequestContext): Promise<string> {
 	const odpowiedz = await request.get('/sitemap-0.xml');
 	expect(odpowiedz.status(), 'Brak /sitemap-0.xml w buildzie testowym').toBe(200);
-	const xml = await odpowiedz.text();
+	return odpowiedz.text();
+}
+
+// Same <loc> stron. Zdjęcia galerii są w <image:loc> (osobny znacznik), więc ten wzorzec ich nie łapie.
+async function adresyStronZSitemapy(request: APIRequestContext): Promise<string[]> {
+	const xml = await trescSitemapy(request);
 	return [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, adres]) => adres);
 }
 
@@ -60,6 +66,34 @@ test.describe('Sitemapa', () => {
 		const indeks = await request.get(new URL(adresIndeksu).pathname);
 		expect(indeks.status(), `Adres z robots.txt (${adresIndeksu}) nie odpowiada 200 w buildzie testowym`).toBe(200);
 		expect(await indeks.text(), 'Indeks mapy strony nie wskazuje pliku sitemap-0.xml').toContain(`<loc>${DOMENA}/sitemap-0.xml</loc>`);
+	});
+
+	// Zdjęcia w sitemapie (image:image, dla Google Grafika) to te same pliki co w danych ImageGallery na /galeria/.
+	// astro.config.mjs czyta je z gotowej strony i przy ich braku tylko ostrzega w logu builda — dlatego pilnuje ich ten test.
+	test('zdjęcia w sitemapie to te same pliki z /_astro/ co w ImageGallery na /galeria/', async ({ page, request }) => {
+		const zdjecia = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'dane', 'galeria.json'), 'utf8')) as unknown[];
+
+		await page.goto('/galeria/');
+		const contentUrl = await page.evaluate(() =>
+			[...document.querySelectorAll('script[type="application/ld+json"]')]
+				.map((znacznik) => JSON.parse(znacznik.textContent ?? 'null'))
+				.filter((dane) => dane?.['@type'] === 'ImageGallery')
+				.flatMap((dane) => (dane.image as { contentUrl: string }[]).map((obraz) => obraz.contentUrl))
+		);
+		expect(contentUrl, 'ImageGallery na /galeria/ ma inną liczbę zdjęć niż tests/dane/galeria.json').toHaveLength(zdjecia.length);
+		expect(
+			contentUrl.filter((adres) => !adres.startsWith(`${DOMENA}/_astro/`)),
+			`contentUrl w ImageGallery ma wskazywać pliki z ${DOMENA}/_astro/ (nigdy oryginały z R2)`
+		).toEqual([]);
+
+		const wpisy = [...(await trescSitemapy(request)).matchAll(/<url>([\s\S]*?)<\/url>/g)].map(([, wpis]) => wpis);
+		const wpisGalerii = wpisy.find((wpis) => wpis.includes(`<loc>${DOMENA}/galeria/</loc>`));
+		expect(wpisGalerii, 'Sitemapa nie ma wpisu <url> strony /galeria/').toBeDefined();
+		const obrazy = [...wpisGalerii!.matchAll(/<image:loc>([^<]+)<\/image:loc>/g)].map(([, adres]) => adres);
+		expect(
+			obrazy,
+			'Zdjęcia przy /galeria/ w sitemapie to nie te same pliki (w tej samej kolejności) co w ImageGallery — sprawdź serialize i obrazyGaleriiDlaSitemapy() w astro.config.mjs'
+		).toEqual(contentUrl);
 	});
 
 	test('nie ma w niej stron z STRONY_POZA_SITEMAPA', async ({ request }) => {

@@ -523,6 +523,7 @@ test.describe('Formularz kontaktowy', () => {
 // (bloker reklam, awaria skryptu formularza, brak JavaScriptu) i klient nie ma adresu z komunikatu błędu.
 test.describe('Strona kontaktu: adres e-mail na stałe', () => {
 	test('akapit nad formularzem podaje adres jako link mailto:', async ({ page }) => {
+		await podstawAtrapeTurnstile(page);
 		await page.goto('/kontakt/');
 		const adres = await adresMailowyFormularza(page);
 

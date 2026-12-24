@@ -20,7 +20,7 @@
     "wysokosc": 1600,
     "klucz": "zdjecia/październik_26_EDYCJA_DSC0002.jpg",
     "kluczPrzed": "zdjecia/październik_26_PRZED_DSC0002.jpg",
-    "wyroznione": false,
+    "wyroznione": true,
     "paraSuwaka": true,
     "najlepsze": true,
     "exif": { "iso": 100, "przyslona": 11, "ogniskowa": 50, "czasNaswietlania": 0.0125, "dataWykonania": "2026-09-02T10:00:00.000Z", "make": "NIKON CORPORATION", "model": "NIKON D7500", "lensModel": "50.0 mm f/1.4" }

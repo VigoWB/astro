@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect, STRONY, STRONA_OFFLINE } from './pomocnicze';
+import { test, expect, STRONY, STRONA_OFFLINE, podstawAtrapeTurnstile } from './pomocnicze';
 
 // Każda zbudowana strona ma <html lang="pl">, własny tytuł i własny opis. „Własny” znaczy: inny niż wartości domyślne
 // z Layout.astro. Strona, która zapomni przekazać title albo description, dostaje domyślne — i w wynikach Google
@@ -29,6 +29,7 @@ const opisStrony = (page: Page) =>
 
 for (const adres of STRONY) {
 	test(`SEO: ${adres} – lang="pl", własny tytuł i opis`, async ({ page }) => {
+		await podstawAtrapeTurnstile(page);
 		await page.goto(adres);
 
 		await expect(page.locator('html'), `${adres}: <html> ma mieć lang="pl"`).toHaveAttribute('lang', 'pl');
@@ -53,6 +54,7 @@ test('SEO: tytuły i opisy stron są unikalne', async ({ page }) => {
 	const opisy = new Map<string, string[]>();
 	const dopisz = (mapa: Map<string, string[]>, wartosc: string, adres: string) => mapa.set(wartosc, [...(mapa.get(wartosc) ?? []), adres]);
 
+	await podstawAtrapeTurnstile(page);
 	for (const adres of STRONY.filter((a) => a !== STRONA_OFFLINE)) {
 		await page.goto(adres);
 		dopisz(tytuly, (await page.title()).trim(), adres);
@@ -69,29 +71,41 @@ test('SEO: tytuły i opisy stron są unikalne', async ({ page }) => {
 
 // Google wymaga w BreadcrumbList co najmniej dwóch pozycji (Schema.astro pomija krótszą listę). Strona główna
 // nie przekazuje ścieżki wcale, a strona offline (statyczny plik z public/) i 404 mogą jej nie mieć.
-test('SEO: BreadcrumbList — na „/” go nie ma, a każda strona, która go ma, ma co najmniej 2 pozycje', async ({ page }) => {
-	const dlugosciList: Record<string, number[]> = {};
+// Lista prowadzi od strony głównej do strony, na której stoi. /polityka-prywatnosci/ to jedyna strona z ArticleLayout.astro,
+// który składa ścieżkę sam, więc ona musi ją mieć — inaczej zgubiona lista przeszłaby po cichu.
+const DOMENA = 'https://balansbieli.pl';
 
+test('SEO: BreadcrumbList — na „/” go nie ma, a gdzie jest, ma co najmniej 2 pozycje: od strony głównej do tej strony', async ({ page }) => {
+	// Dla każdej strony: jej listy BreadcrumbList, a w każdej adresy (`item`) kolejnych pozycji.
+	const listyStron: Record<string, string[][]> = {};
+
+	await podstawAtrapeTurnstile(page);
 	for (const adres of STRONY) {
 		await page.goto(adres);
-		dlugosciList[adres] = await page.evaluate(() =>
+		listyStron[adres] = await page.evaluate(() =>
 			[...document.querySelectorAll('script[type="application/ld+json"]')]
 				.map((znacznik) => JSON.parse(znacznik.textContent ?? 'null'))
 				.filter((dane) => dane?.['@type'] === 'BreadcrumbList')
-				.map((dane) => (Array.isArray(dane.itemListElement) ? dane.itemListElement.length : 0))
+				.map((dane) => (Array.isArray(dane.itemListElement) ? dane.itemListElement.map((pozycja: { item: string }) => pozycja.item) : []))
 		);
 	}
 
-	expect.soft(dlugosciList['/'], '„/”: strona główna nie ma mieć BreadcrumbList (jedna pozycja to dla Google błąd)').toEqual([]);
-	for (const [adres, dlugosci] of Object.entries(dlugosciList)) {
-		expect.soft(dlugosci.length, `${adres}: ma być co najwyżej jeden BreadcrumbList`).toBeLessThanOrEqual(1);
-		for (const dlugosc of dlugosci) {
-			expect.soft(dlugosc, `${adres}: BreadcrumbList ma mieć co najmniej 2 pozycje`).toBeGreaterThanOrEqual(2);
+	expect.soft(listyStron['/'], '„/”: strona główna nie ma mieć BreadcrumbList (jedna pozycja to dla Google błąd)').toEqual([]);
+	expect.soft(
+		listyStron['/polityka-prywatnosci/']?.map((pozycje) => pozycje.length),
+		'„/polityka-prywatnosci/”: ma mieć BreadcrumbList z dokładnie 2 pozycjami — sprawdź ArticleLayout.astro i breadcrumbLabel w pliku .md'
+	).toEqual([2]);
+	for (const [adres, listy] of Object.entries(listyStron)) {
+		expect.soft(listy.length, `${adres}: ma być co najwyżej jeden BreadcrumbList`).toBeLessThanOrEqual(1);
+		for (const pozycje of listy) {
+			expect.soft(pozycje.length, `${adres}: BreadcrumbList ma mieć co najmniej 2 pozycje`).toBeGreaterThanOrEqual(2);
+			expect.soft(pozycje[0], `${adres}: pierwsza pozycja BreadcrumbList to strona główna`).toBe(`${DOMENA}/`);
+			expect.soft(pozycje.at(-1), `${adres}: ostatnia pozycja BreadcrumbList to adres tej strony`).toBe(`${DOMENA}${adres}`);
 		}
 	}
 	// Bez tego test przeszedłby też wtedy, gdyby BreadcrumbList zniknął z całego serwisu.
 	expect(
-		Object.values(dlugosciList).some((dlugosci) => dlugosci.length > 0),
+		Object.values(listyStron).some((listy) => listy.length > 0),
 		'Żadna strona nie ma BreadcrumbList — test niczego by nie sprawdził'
 	).toBe(true);
 });

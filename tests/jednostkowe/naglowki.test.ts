@@ -14,10 +14,23 @@ const NAGLOWKI_CALEJ_WITRYNY = [
 	"Strict-Transport-Security",
 ];
 
-function nazwy(sciezka: string): string[] {
+function regulaDla(sciezka: string) {
 	const regula = wczytajNaglowki().find((r) => r.sciezka === sciezka);
 	if (!regula) throw new Error(`W public/_headers nie ma reguły ${sciezka}.`);
-	return regula.naglowki.map((naglowek) => naglowek.nazwa.toLowerCase());
+	return regula;
+}
+
+function nazwy(sciezka: string): string[] {
+	return regulaDla(sciezka).naglowki.map((naglowek) => naglowek.nazwa.toLowerCase());
+}
+
+/** `max-age` w sekundach z nagłówka Cache-Control reguły o podanej ścieżce. */
+function maxAge(sciezka: string): number {
+	const cache = regulaDla(sciezka).naglowki.find((naglowek) => naglowek.nazwa.toLowerCase() === "cache-control");
+	if (!cache) throw new Error(`Reguła ${sciezka} w public/_headers nie ma nagłówka Cache-Control.`);
+	const dopasowanie = cache.wartosc.match(/(?:^|[,\s])max-age=(\d+)/i);
+	if (!dopasowanie) throw new Error(`Cache-Control reguły ${sciezka} w public/_headers nie ma max-age: „${cache.wartosc}”.`);
+	return Number(dopasowanie[1]);
 }
 
 describe("public/_headers (prawdziwy plik)", () => {
@@ -43,6 +56,26 @@ describe("public/_headers (prawdziwy plik)", () => {
 			.filter((regula) => regula.naglowki.some((naglowek) => czyNaglowekCsp(naglowek.nazwa)))
 			.map((regula) => regula.sciezka);
 		expect(innePoCsp, `CSP w public/_headers stoi pod regułą inną niż /*: ${innePoCsp.join(", ")} — dotyczyłaby tylko tych ścieżek`).toEqual([]);
+	});
+
+	// „immutable” każe przeglądarce przez cały max-age nie pytać o plik. Wolno tak tylko tam, gdzie nazwa pliku ma skrót
+	// treści (/_astro/). Plik bez skrótu (np. czcionka) po zmianie nie dotarłby do odwiedzających przez rok.
+	test("`immutable` ma dokładnie jedna reguła: /_astro/*", () => {
+		const zImmutable = wczytajNaglowki()
+			.filter((regula) => regula.naglowki.some((n) => n.nazwa.toLowerCase() === "cache-control" && /\bimmutable\b/i.test(n.wartosc)))
+			.map((regula) => regula.sciezka);
+		expect(
+			zImmutable,
+			"W public/_headers „immutable” ma mieć tylko reguła /_astro/* — tylko tam nazwy plików mają skrót treści"
+		).toEqual(["/_astro/*"]);
+	});
+
+	test("pliki z /_astro/ przeglądarka trzyma co najmniej rok", () => {
+		expect(maxAge("/_astro/*"), "Cache-Control reguły /_astro/* w public/_headers: max-age ma być co najmniej 31536000 (rok)").toBeGreaterThanOrEqual(31536000);
+	});
+
+	test("czcionki z /fonts/ mają cache w przeglądarce", () => {
+		expect(maxAge("/fonts/*"), "Cache-Control reguły /fonts/* w public/_headers: max-age ma być większy od 0").toBeGreaterThan(0);
 	});
 });
 

@@ -32,7 +32,7 @@ Zasady:
 | Plik | Kiedy się wczytuje | Co zawiera |
 |---|---|---|
 | `konwencje-kodu.md` | pliki w `src/` | sekcja 8: TypeScript, komponenty i importy, style i kolory, zaokrąglenia, dostępność, obrazy |
-| `zdjecia.md` | `scripts/`, `src/lib/galeria.ts`, `src/data/`, komponenty galerii, suwaka i `ui/`, `index.astro`, `galeria.astro`, `astro.config.mjs`, `tests/dane/`, testy zdjęć i `sync-images` | sekcja 7: przepływ zdjęć, R2, EXIF, `wyroznione`, `paraSuwaka`, `najlepsze` |
+| `zdjecia.md` | `scripts/`, `src/lib/` (bez `odmiana.ts`), `src/data/`, komponenty galerii, suwaka i `ui/`, `index.astro`, `galeria.astro`, `astro.config.mjs`, `tests/dane/`, testy zdjęć i `sync-images` | sekcja 7: przepływ zdjęć, R2, EXIF, `wyroznione`, `paraSuwaka`, `najlepsze` |
 | `testy.md` | `tests/`, `scripts/build-testowy.mjs`, konfiguracje Playwrighta i Vitesta, `.github/workflows/`, `src/lib/`, `src/data/` | sekcja 7: dane testowe, poziomy testów |
 | `elementy-strony.md` | `src/`, `public/` | sekcja 9: nagłówek, galeria, strona główna, suwak, formularz, Schema, SEO |
 | `przepisy.md` | `src/`, `public/`, `astro.config.mjs`, `lighthouserc.json`, `tests/strony.ts`, testy `*.spec.ts`, `.env.example`, `.github/workflows/` | sekcja 10: podstrony, zmienna środowiskowa, kolory, czcionka, pole formularza, Schema, treści powtórzone (bez „Nowe zdjęcie w galerii”) |

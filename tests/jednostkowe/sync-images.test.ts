@@ -1465,9 +1465,14 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		}
 	});
 
-	test("moduł nie ma readline ani process.exit", () => {
+	// Bez importów moduł nie ma czym sięgnąć po pliki ani sieć — tryby --usun i --podmien dostają to w parametrze.
+	// Komentarze wycinamy, bo typy w JSDoc piszemy jako import('…').
+	test("moduł nie ma importów, readline ani process.exit", () => {
 		expect(tekstModulu).not.toContain("readline");
 		expect(tekstModulu).not.toContain("process.exit");
+		const kodModulu = tekstModulu.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+		expect(kodModulu).not.toMatch(/\bimport\b/);
+		expect(kodModulu).not.toMatch(/\brequire\s*\(/);
 	});
 
 	// Do R2 pod zdjecia/ może iść tylko bufor z plikiDoWgrania() — czysty i sprawdzony z oryginałem.
@@ -1520,13 +1525,6 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 			/\bradaPoPrzerwanejPodmianie\s*\(\s*opcjeUruchomienia\.plik\s*,\s*err\s+instanceof\s+BladGlobalny\s*\)/,
 		);
 		expect(kodBezKomentarzy).not.toContain("Podmiana nie skończyła się");
-	});
-
-	test("--usun bierze klucze z kluczeDoUsuniecia() i mówi o wyróżnieniu przez uwagiPrzedUsunieciem()", () => {
-		const usuwanie = cialo("usunZdjecie");
-		expect(usuwanie).toMatch(/\bkluczeDoUsuniecia\s*\(/);
-		expect(usuwanie).toMatch(/\buwagiPrzedUsunieciem\s*\(/);
-		expect(usuwanie).not.toMatch(/\bkluczZnak\s*\(/);
 	});
 
 	// --wyroznij ma dwie listy zdejmujące znacznik z pozostałych: wyróżnione i najlepsze. Decyzję, kto go traci, podejmuje
@@ -1591,13 +1589,15 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(cialo("przygotujDoWgrania")).toMatch(/\{\s*nalozZnak\s*,\s*dekoduj\s*,\s*wersja\s*,\s*nazwa:\s*basename\s*\(\s*sciezkaLokalna\s*\)\s*\}/);
 	});
 
-	test.each(["dodajNoweZdjecia", "podmienPlik"])("%s(): „po” idzie jako 'po', a „przed” jako 'przed' — nigdy odwrotnie", (nazwa) => {
-		const wywolania = [...cialo(nazwa).matchAll(/\bprzygotujDoWgrania\s*\(\s*(\w+)\s*,\s*(\w+)\s*,\s*'(\w+)'\s*\)/g)].map((m) => [m[1], m[3]]);
+	// To samo dla --podmien sprawdzają testy zachowania w tests/integracyjne/sync-images-tryby.test.ts.
+	test("dodajNoweZdjecia(): „po” idzie jako 'po', a „przed” jako 'przed' — nigdy odwrotnie", () => {
+		const funkcja = cialo("dodajNoweZdjecia");
+		const wywolania = [...funkcja.matchAll(/\bprzygotujDoWgrania\s*\(\s*(\w+)\s*,\s*(\w+)\s*,\s*'(\w+)'\s*\)/g)].map((m) => [m[1], m[3]]);
 		expect(wywolania).toEqual([
 			["sciezkaPo", "po"],
 			["sciezkaPrzed", "przed"],
 		]);
-		expect(cialo(nazwa), "każde wywołanie przygotujDoWgrania() ma podaną wersję").not.toMatch(/\bprzygotujDoWgrania\s*\(\s*\w+\s*,\s*\w+\s*\)/);
+		expect(funkcja, "każde wywołanie przygotujDoWgrania() ma podaną wersję").not.toMatch(/\bprzygotujDoWgrania\s*\(\s*\w+\s*,\s*\w+\s*\)/);
 	});
 
 	// D6: nazwy porównuje moduł (NFC/NFD); skrypt nie szuka zdjęcia po nazwie w SQL-u ani przez `===` i nie sprawdza istnienia pliku o nazwie z bazy.
@@ -1605,23 +1605,6 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		const funkcja = cialo("dodajNoweZdjecia");
 		expect(funkcja).toMatch(/\bnowePliki\s*\(\s*kandydaci\s*,\s*wgrane\s*\)/);
 		expect(funkcja).not.toMatch(/\bwgrane\.has\s*\(/);
-	});
-
-	test("--usun szuka zdjęcia przez wierszPoNazwie() (bez względu na wielkość liter), a potwierdzenie porównuje przez takaSamaNazwa() (co do litery)", () => {
-		const funkcja = cialo("usunZdjecie");
-		expect(funkcja).toMatch(/\bwierszPoNazwie\s*\(/);
-		expect(funkcja).toMatch(/\btakaSamaNazwa\s*\(\s*potwierdzenie\s*,\s*wiersz\.nazwa_pliku\s*\)/);
-		expect(funkcja).not.toMatch(/potwierdzenie\s*!==\s*wiersz\.nazwa_pliku/);
-	});
-
-	test("--podmien szuka zdjęcia przez wierszPoNazwie(), plik „po” w images/ przez plikWFolderze(), a klucz zapasowy bierze z wiersza", () => {
-		const funkcja = cialo("podmienPlik");
-		expect(funkcja).toMatch(/\bwierszPoNazwie\s*\(/);
-		expect(funkcja).toMatch(/\bplikWFolderze\s*\(\s*wiersz\.nazwa_pliku\s*,/);
-		expect(funkcja).toMatch(/\bnazwaWersjiPrzed\s*\(\s*wiersz\.nazwa_pliku\s*\)/);
-		expect(funkcja).toMatch(/`zdjecia\/\$\{wiersz\.nazwa_pliku\}`/);
-		expect(funkcja).not.toMatch(/`zdjecia\/\$\{nazwaPliku\}`/);
-		expect(funkcja).not.toMatch(/\bexistsSync\s*\(\s*sciezkaPo\s*\)/);
 	});
 
 	test("sprawdzWymiary() szuka pliku przez plikWFolderze(), a ostrzeżenie przy --podmien pomija dla wiersza, który znajdzie podmienPlik (wierszPoNazwie)", () => {
@@ -1634,8 +1617,8 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(funkcja).not.toMatch(/\bexistsSync\s*\(\s*sciezka\s*\)/);
 	});
 
-	test("w skrypcie nie zostało wyszukiwanie zdjęcia po nazwie w SQL-u", () => {
-		expect(kodBezKomentarzy).not.toContain("WHERE nazwa_pliku = ?");
+	test("w skrypcie ani w module nie ma wyszukiwania zdjęcia po nazwie w SQL-u", () => {
+		expect(kodBezKomentarzy + tekstModulu).not.toContain("WHERE nazwa_pliku = ?");
 	});
 
 	test("pobierzExifZPary() czyta „przed”, potem „po” i łączy je przez polaczExifPary(exifPrzed, exifPo)", () => {
@@ -1647,53 +1630,10 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(funkcja).not.toContain("??=");
 	});
 
-	// Wartości w wywołaniu są te same co przed przeniesieniem; kolejność kluczy w obiekcie nie ma znaczenia, więc każdy
-	// klucz sprawdzamy osobno. Klucze zapisane skrótem (kluczPo, kluczPrzed, wymiary, exif) biorą zmienną o tej samej nazwie.
-	test("--podmien zapisuje zdjęcie przez zapiszPodmianeWBazie() z tymi samymi wartościami, a skrypt nie ma własnego SQL-a z COALESCE", () => {
-		const wywolanie = cialo("podmienPlik").match(/\bzapiszPodmianeWBazie\s*\(\s*db\s*,\s*\{([^}]*)\}\s*\)/)?.[1];
-		expect(wywolanie, "brak wywołania zapiszPodmianeWBazie(db, { … }) w podmienPlik()").toBeDefined();
-		const klucze = wywolanie!.split(",").map((k) => k.trim()).filter(Boolean); // w wywołaniu nie ma innych przecinków niż między kluczami
-		expect(wywolanie).toMatch(/\bnazwaPrzed:\s*maPrzed\s*\?\s*nazwaPrzed\s*:\s*wiersz\.nazwa_pliku_przed\b/);
-		expect(wywolanie).toMatch(/\bid:\s*wiersz\.id\b/);
-		for (const klucz of ["kluczPo", "kluczPrzed", "wymiary", "exif"]) {
-			expect(wywolanie, `klucz ${klucz} ma brać zmienną ${klucz}`).toMatch(new RegExp(`(^|,)\\s*${klucz}\\s*(,|$)`));
-			expect(wywolanie, `${klucz} nie ma brać innej wartości`).not.toMatch(new RegExp(`\\b${klucz}\\s*:`));
-		}
-		expect(klucze, "dokładnie sześć kluczy w wywołaniu").toHaveLength(6);
-		expect(kodBezKomentarzy).not.toContain("COALESCE");
-		expect(tekstModulu).toContain("COALESCE");
-	});
-
 	// Gdyby skrypt przemilczał odmowę R2 (np. 403), --usun napisałby „Usunięto”, a zdjęcie zostałoby w publicznym buckecie.
 	test.each(["wyslijBuforDoR2", "usunZR2"])("%s(): odmowa R2 przerywa pracę błędem BladGlobalny", (nazwa) => {
 		expect(cialo(nazwa), `scripts/sync-images.mjs, ${nazwa}(): przy !odpowiedz.ok ma być throw new BladGlobalny(…)`).toMatch(
 			/if\s*\(\s*!odpowiedz\.ok\s*\)\s*\{\s*throw\s+new\s+BladGlobalny\s*\(/
-		);
-	});
-
-	test("usunZdjecie(): najpierw R2, potem baza, potem galeria.json, a komunikat „Usunięto” na końcu", () => {
-		const funkcja = cialo("usunZdjecie");
-		const miejsca: [string, number][] = [
-			["await usunZR2(klucz)", funkcja.search(/\bawait\s+usunZR2\s*\(\s*klucz\s*\)/)],
-			["DELETE FROM zdjecia WHERE id = ?", funkcja.indexOf("DELETE FROM zdjecia WHERE id = ?")],
-			["await eksportujJson(db)", funkcja.search(/\bawait\s+eksportujJson\s*\(\s*db\s*\)/)],
-			["✅ Usunięto", funkcja.indexOf("✅ Usunięto")],
-		];
-		let poprzednie = -1;
-		for (const [co, miejsce] of miejsca) {
-			expect(
-				miejsce,
-				`scripts/sync-images.mjs, usunZdjecie(): „${co}” — brak albo zła kolejność (R2 → baza → galeria.json → komunikat)`
-			).toBeGreaterThan(poprzednie);
-			poprzednie = miejsce;
-		}
-	});
-
-	// Odmowę z usunZR2() łapie catch w usunZdjecie(), żeby dopisać radę, i musi ją rzucić dalej — inaczej skrypt
-	// skasowałby wiersz z bazy i napisał „Usunięto”, choć pliki zostały w R2.
-	test("usunZdjecie(): catch wokół usuwania z R2 rzuca błąd dalej", () => {
-		expect(cialo("usunZdjecie"), "scripts/sync-images.mjs, usunZdjecie(): catch wokół usunZR2() ma zaczynać się od throw").toMatch(
-			/\bawait\s+usunZR2\s*\(\s*klucz\s*\)\s*;\s*\}\s*\}\s*catch\s*\(\s*err\s*\)\s*\{\s*throw\b/
 		);
 	});
 
@@ -1729,6 +1669,32 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		expect(funkcja).toMatch(/\bostrzezenieOLimicieWyroznionych\s*\(/);
 		expect(funkcja, "limit wyróżnionych z LIMIT_WYROZNIONYCH, a nie wpisany w tekst").not.toContain("3–6");
 		expect(funkcja, "porcja galerii z PORCJA_GALERII, a nie wpisana w tekst").not.toContain("8 losowych");
+	});
+
+	// usunZdjecie() i podmienPlik() mają testy zachowania w tests/integracyjne/sync-images-tryby.test.ts, ale R2, pytania
+	// i pliki dostają z main(). Sprawdzanie typów nie obejmuje scripts/*.mjs, a pominięta zależność wyszłaby dopiero
+	// u Wiktora — przy --usun już po skasowaniu plików z R2.
+	test.each(["usunZdjecie", "podmienPlik"])("main(): %s() dostaje dokładnie zależności z nagłówka, każda ma definicję w skrypcie", (nazwa) => {
+		const naglowek = tekstModulu.match(new RegExp(`export async function ${nazwa}\\(\\s*db\\s*,\\s*nazwaPliku\\s*,\\s*\\{([^}]*)\\}\\s*\\)`))?.[1];
+		const wywolanie = cialo("main").match(
+			new RegExp(`const\\s+kod\\s*=\\s*await\\s+${nazwa}\\s*\\(\\s*db\\s*,\\s*opcje\\.plik\\s*,\\s*\\{([^}]*)\\}\\s*\\)`)
+		)?.[1];
+		expect(naglowek, `nagłówek ${nazwa}() w module`).toBeDefined();
+		expect(wywolanie, `const kod = await ${nazwa}(db, opcje.plik, { … }) w main()`).toBeDefined();
+		const nazwy = (tekst: string) => tekst.split(",").map((n) => n.trim()).filter(Boolean).sort();
+		expect(nazwy(wywolanie!)).toEqual(nazwy(naglowek!));
+		for (const zaleznosc of nazwy(wywolanie!)) {
+			expect(zaleznosc, "sam skrót, bez „nazwa: wartość”").toMatch(/^\w+$/);
+			expect(kodBezKomentarzy, `definicja: ${zaleznosc}`).toMatch(new RegExp(`\\bfunction\\s+${zaleznosc}\\s*\\(|\\bconst\\s+${zaleznosc}\\s*=`));
+		}
+	});
+
+	test("main(): process.exitCode tylko przy kodzie innym niż 0, a images/ czytane z warunkiem na brak folderu", () => {
+		const funkcja = cialo("main");
+		// Bez warunku przypisanie 0 skasowałoby kod 130, ustawiony po Ctrl+C w trakcie pracy z R2.
+		expect(funkcja.match(/process\.exitCode\s*=/g)).toHaveLength(2);
+		expect(funkcja.match(/if\s*\(\s*kod\s*!==\s*0\s*\)\s*process\.exitCode\s*=\s*kod\s*;/g)).toHaveLength(2);
+		expect(funkcja).toMatch(/const\s+plikiZFolderu\s*=\s*existsSync\(IMAGES_DIR\)\s*\?\s*readdirSync\(IMAGES_DIR\)\s*:\s*\[\]\s*;/);
 	});
 });
 

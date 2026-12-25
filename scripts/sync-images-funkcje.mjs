@@ -1,21 +1,23 @@
 /**
  * sync-images-funkcje.mjs
  *
- * Czyste funkcje skryptu sync-images: nazwy par przed/po i porównywanie nazw plików bez względu na zapis
+ * Funkcje skryptu sync-images. Czyste: nazwy par przed/po i porównywanie nazw plików bez względu na zapis
  * polskich liter (NFC/NFD), wybór plików z images/, odpowiedź na pytanie o brak „przed”, klucze R2 i podpowiedzi
  * do błędów R2, opcje wiersza poleceń, numery w --wyroznij, wymiary i dane z aparatu do bazy (z wyniku sharp
  * i exifr, z ostrzeżeniem przy nieczytelnym EXIF-ie), czyszczenie plików do R2 (biała lista metadanych w zapisie
  * z normy, kontrola profilu ICC, porównanie pikseli), rozmiar zdjęcia pod znak wodny, sprawdzanie plików dla
  * sprawdz-czyszczenie.mjs i zamiana galeria.json ↔ baza SQLite ze sprawdzaniem pól (też zapis po --podmien).
+ * Do tego przebieg trybów --usun i --podmien (usunZdjecie(), podmienPlik()).
  * Importują go scripts/sync-images.mjs, scripts/sprawdz-czyszczenie.mjs i testy Vitesta
  * (tests/jednostkowe/sync-images.test.ts, tests/integracyjne/sync-images.test.ts,
- * tests/integracyjne/galeria.test.ts).
+ * tests/integracyjne/sync-images-tryby.test.ts, tests/integracyjne/galeria.test.ts).
  *
  * UWAGA: ten plik nie może nic robić przy imporcie — żadnych pytań w terminalu, kończenia
  * procesu, czytania ani zapisu plików, console.* ani odczytu process.env na poziomie modułu.
- * Inaczej testy zaczęłyby pytać w terminalu albo ruszać prawdziwe pliki. Wszystko, co dotyka
- * terminala, R2, plików na dysku i kończy proces, zostaje w scripts/sync-images.mjs
- * (test w tests/jednostkowe/sync-images.test.ts sprawdza, że nazw tych funkcji Node tu nie ma).
+ * Inaczej testy zaczęłyby pytać w terminalu albo ruszać prawdziwe pliki. Moduł sam nie dotyka R2
+ * ani plików i nie kończy procesu: usunZdjecie() i podmienPlik() dostają pytania, R2, odczyt i zapis
+ * w parametrze z scripts/sync-images.mjs i oddają kod wyjścia. Klient R2, terminal z Ctrl+C, pliki
+ * i znak wodny zostają w skrypcie (pilnuje tego test w tests/jednostkowe/sync-images.test.ts).
  * Bazę, sharp i exifr funkcje dostają w parametrze (bez importu node:sqlite i bibliotek).
  */
 
@@ -1584,4 +1586,166 @@ export function listaZBazy(db) {
  */
 export function tekstGalerii(lista) {
   return JSON.stringify(lista, null, 2) + '\n';
+}
+
+// --- Tryby --usun i --podmien ---
+export const IMAGES_DIR = 'images';
+export const JSON_PATH = 'src/data/galeria.json';
+
+// --- Tryb "usuń": TRWALE kasuje zdjęcie z R2, bazy i galeria.json ---
+/**
+ * Tryb --usun: TRWALE kasuje zdjęcie z R2, z bazy i z galeria.json, po potwierdzeniu nazwą pliku.
+ * @param {import('node:sqlite').DatabaseSync} db otwarta baza
+ * @param {string} nazwaPliku nazwa podana po --usun
+ * @param {{
+ *   pobierzKlienta: () => unknown,
+ *   zapytaj: (pytanie: string) => Promise<string>,
+ *   usunZR2: (kluczR2: string) => Promise<void>,
+ *   eksportujJson: (db: import('node:sqlite').DatabaseSync) => Promise<void>
+ * }} zaleznosci pobierzKlienta — sprawdza klucze dostępu do R2, bez nich kończy skrypt; zapytaj — pytanie w terminalu,
+ *   oddaje odpowiedź bez spacji na brzegach, po Ctrl+C odrzuca (błąd leci dalej); usunZR2 — kasuje jeden klucz,
+ *   przy odmowie R2 rzuca; eksportujJson — zapisuje galeria.json z bazy, przy nieudanym zapisie rzuca
+ * @returns {Promise<0 | 1>} kod wyjścia: 1, gdy zdjęcia nie ma w bazie; 0 poza tym (także po „Anulowano”)
+ */
+export async function usunZdjecie(db, nazwaPliku, { pobierzKlienta, zapytaj, usunZR2, eksportujJson }) {
+  // Szukamy przez wierszPoNazwie(), a nie w SQL: nazwa wpisana z klawiatury jest zwykle NFC, a w bazie z Maca może być NFD;
+  // wielkość liter bez znaczenia (jak w Eksploratorze), dokładna nazwa ma pierwszeństwo. Potwierdzenie niżej
+  // dalej co do litery: skrypt sam pokazuje nazwę z bazy do przepisania.
+  const wiersz = wierszPoNazwie(db.prepare('SELECT * FROM zdjecia').all(), nazwaPliku);
+
+  if (!wiersz) {
+    console.error(`❌ Nie znaleziono w bazie zdjęcia "${nazwaPliku}" (podaj samą nazwę pliku „po”, bez folderu images/).`);
+    return 1;
+  }
+
+  const klucze = kluczeDoUsuniecia(wiersz);
+
+  console.log(`🗑️  Do usunięcia: ${wiersz.nazwa_pliku}${wiersz.opis ? ` — ${wiersz.opis}` : ''}`);
+  console.log(`   Z R2 zniknie: ${klucze.join(', ')}`);
+  for (const uwaga of uwagiPrzedUsunieciem(wiersz)) console.log(uwaga);
+  console.log('   To działanie jest NIEODWRACALNE.');
+  pobierzKlienta(); // klucze R2 sprawdzone, zanim zapytamy o potwierdzenie
+  const potwierdzenie = await zapytaj(`   Wpisz dokładnie "${wiersz.nazwa_pliku}", żeby potwierdzić: `);
+  if (!takaSamaNazwa(potwierdzenie, wiersz.nazwa_pliku)) {
+    console.log('   Anulowano — nic nie zmieniono.\n');
+    return 0;
+  }
+
+  // Usuwamy najpierw z R2, a dopiero po sukcesie z bazy — w razie przerwania w połowie
+  // (np. błąd sieci) wystarczy uruchomić usuwanie tego samego pliku jeszcze raz: DELETE
+  // na już nieistniejącym kluczu w R2 i tak kończy się sukcesem (patrz usunZR2() w sync-images.mjs).
+  console.log('   🗑️  Usuwanie z R2 (oryginały + wersje ze znakiem)...');
+  try {
+    for (const klucz of klucze) {
+      await usunZR2(klucz);
+    }
+  } catch (err) {
+    throw new Error(
+      `${err.message}\n   Usuwanie przerwane w połowie: część plików mogła już zniknąć z R2, a zdjęcie wciąż jest w galeria.json ` +
+      '(build strony może się teraz nie udać). Uruchom to samo polecenie jeszcze raz.'
+    );
+  }
+  db.prepare('DELETE FROM zdjecia WHERE id = ?').run(wiersz.id);
+  await eksportujJson(db);
+
+  console.log(`   ✅ Usunięto "${wiersz.nazwa_pliku}" — z R2, bazy i ${JSON_PATH}.`);
+  console.log(`   Pliki w ${IMAGES_DIR}/ (jeśli je masz) zostają — usuń je albo przenieś, bo zwykłe "npm run sync-images" dodałoby zdjęcie z powrotem.\n`);
+  return 0;
+}
+
+// --- Tryb "podmień": nowy/zmieniony plik dla zdjęcia JUŻ w bazie ---
+// Zwykłe dodawanie (dodajNoweZdjecia() w sync-images.mjs) pomija pliki, których nazwa_pliku już jest w bazie —
+// więc samo dorzucenie "przed_DSC_1111.jpg" do zdjęcia dodanego wcześniej bez wersji "przed"
+// nic by nie zrobiło. Ten tryb wgrywa ponownie to, co akurat znajdzie lokalnie w images/
+// (samo "po", samo "przed" albo oba) i nadpisuje odpowiednie pola w bazie.
+/**
+ * Tryb --podmien: ponownie wgrywa "po" i/lub "przed" zdjęcia, które już jest w bazie, po odpowiedzi "tak".
+ * @param {import('node:sqlite').DatabaseSync} db otwarta baza
+ * @param {string} nazwaPliku nazwa podana po --podmien
+ * @param {{
+ *   plikiZFolderu: string[],
+ *   pobierzWymiary: (sciezka: string) => Promise<{ szerokosc: number, wysokosc: number }>,
+ *   pobierzExifZPary: (sciezkaPrzed: string | null, sciezkaPo: string | null) => Promise<Record<string, any>>,
+ *   przygotujDoWgrania: (sciezka: string, kluczR2: string, wersja: 'po' | 'przed') => Promise<{ klucz: string, bufor: Buffer, typ: string }[]>,
+ *   pobierzKlienta: () => unknown,
+ *   zapytaj: (pytanie: string) => Promise<string>,
+ *   wgrajDoR2: (pliki: { klucz: string, bufor: Buffer, typ: string }[]) => Promise<void>,
+ *   eksportujJson: (db: import('node:sqlite').DatabaseSync) => Promise<void>
+ * }} zaleznosci plikiZFolderu — nazwy plików z images/ (pusta lista, gdy folderu nie ma); pobierzWymiary — wymiary po
+ *   obrocie; pobierzExifZPary — dane z aparatu pary (brak pliku = null); przygotujDoWgrania — czysty plik i wersja ze
+ *   znakiem (zły plik = błąd); wgrajDoR2 — wysyła pliki po kolei, przy odmowie R2 rzuca; reszta jak w usunZdjecie()
+ * @returns {Promise<0 | 1>} kod wyjścia: 1, gdy to nie JPG, zdjęcia nie ma w bazie albo w images/ nie ma żadnego z plików; 0 poza tym
+ */
+export async function podmienPlik(db, nazwaPliku, { plikiZFolderu, pobierzWymiary, pobierzExifZPary, przygotujDoWgrania, pobierzKlienta, zapytaj, wgrajDoR2, eksportujJson }) {
+  // Bez tego skrypt odesłałby do zwykłego "npm run sync-images", które PNG pomija.
+  if (!czyJpg(nazwaPliku)) {
+    console.error(`❌ "${nazwaPliku}" to nie JPG — do R2 wysyłamy tylko JPG. Wyeksportuj zdjęcie jako JPG.`);
+    return 1;
+  }
+
+  // Wiersz szukamy po nazwie bez względu na zapis polskich liter (NFC/NFD) i wielkość liter (.JPG a .jpg); dalej bierzemy nazwę z bazy, nie z argumentu.
+  const wiersz = wierszPoNazwie(db.prepare('SELECT * FROM zdjecia').all(), nazwaPliku);
+
+  if (!wiersz) {
+    console.error(`❌ "${nazwaPliku}" nie ma jeszcze w bazie — dodaj je zwykłym "npm run sync-images".`);
+    return 1;
+  }
+
+  // "po" leży w images/ pod nazwą z dysku (może być w innym zapisie polskich liter albo wielkości liter, np. .JPG, niż w bazie), "przed" szuka wybierzPlikPrzed() w tej samej liście.
+  const plikPo = plikWFolderze(wiersz.nazwa_pliku, plikiZFolderu);
+  const sciezkaPo = `${IMAGES_DIR}/${plikPo ?? wiersz.nazwa_pliku}`;
+  const nazwaPrzed = wybierzPlikPrzed(wiersz.nazwa_pliku, plikiZFolderu);
+  const sciezkaPrzed = `${IMAGES_DIR}/${nazwaPrzed}`;
+  const maPo = plikPo !== null;
+  const maPrzed = plikiZFolderu.includes(nazwaPrzed);
+
+  if (!maPo && !maPrzed) {
+    console.error(`❌ Brak lokalnie "${nazwaPliku}" i "${nazwaPrzed}" w ${IMAGES_DIR}/ — nie ma czego wgrać.`);
+    return 1;
+  }
+
+  console.log(`🔄 Podmiana dla: ${nazwaPliku}`);
+  if (maPo) console.log('   "po" znaleziono lokalnie — nadpisze wersję w R2.');
+  if (maPrzed) {
+    console.log(`   "przed" znaleziono lokalnie — ${wiersz.r2_klucz_przed ? 'nadpisze wersję w R2.' : 'doda nową wersję "przed".'}`);
+  }
+
+  const kluczPo = wiersz.r2_klucz ?? `zdjecia/${wiersz.nazwa_pliku}`;
+  const kluczPrzed = maPrzed ? (wiersz.r2_klucz_przed ?? `zdjecia/${nazwaPrzed}`) : wiersz.r2_klucz_przed;
+
+  // Najpierw wszystko lokalnie (wymiary, EXIF, czyszczenie i porównanie pikseli, znak wodny) —
+  // błąd pliku wyjdzie tu, zanim cokolwiek trafi do R2.
+  // Wymiary (szerokość/wysokość w galeria.json) opisują "po" — zmieniają się tylko,
+  // gdy naprawdę podmieniamy "po".
+  const wymiary = maPo ? await pobierzWymiary(sciezkaPo) : { szerokosc: wiersz.szerokosc, wysokosc: wiersz.wysokosc };
+  const exif = await pobierzExifZPary(maPrzed ? sciezkaPrzed : null, maPo ? sciezkaPo : null);
+  const pliki = [
+    ...(maPo ? await przygotujDoWgrania(sciezkaPo, kluczPo, 'po') : []),
+    ...(maPrzed ? await przygotujDoWgrania(sciezkaPrzed, kluczPrzed, 'przed') : []),
+  ];
+
+  pobierzKlienta(); // klucze R2 sprawdzone, zanim zapytamy o potwierdzenie
+  const potwierdzenie = await zapytaj('   Wgrać do R2 i zaktualizować bazę? (tak/nie): ');
+  if (potwierdzenie.toLowerCase() !== 'tak') {
+    console.log('   Anulowano — nic nie zmieniono.\n');
+    return 0;
+  }
+
+  console.log('   ⬆️  Wgrywanie do R2 (oryginał + wersja ze znakiem)...');
+  await wgrajDoR2(pliki);
+
+  // Dane z aparatu: puste pole w nowym pliku (np. "po" z Photoshopa bez EXIF-u)
+  // nie kasuje tego, co już jest zapisane (zapiszPodmianeWBazie).
+  zapiszPodmianeWBazie(db, {
+    nazwaPrzed: maPrzed ? nazwaPrzed : wiersz.nazwa_pliku_przed,
+    kluczPo,
+    kluczPrzed,
+    wymiary,
+    exif,
+    id: wiersz.id,
+  });
+
+  await eksportujJson(db);
+  console.log(`   ✅ Zaktualizowano "${nazwaPliku}".\n`);
+  return 0;
 }

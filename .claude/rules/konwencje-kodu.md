@@ -5,8 +5,6 @@ paths:
 
 # Konwencje kodu — portfolio fotograficzne (balansbieli.pl)
 
-Dawna sekcja 8 `AGENTS.md`. Claude Code wczytuje ten plik sam, gdy czyta albo zmienia plik w `src/`. Zakazy z sekcji 2 i pułapki z sekcji 11 `AGENTS.md` obowiązują niezależnie od niego.
-
 **TypeScript**
 - Każdy komponent i layout, który przyjmuje propsy, ma `interface Props` w tym samym pliku, a `Astro.props` jest destrukturyzowane z domyślnymi wartościami.
 - Żadnego `any`. W skryptach przeglądarki stosuj rzutowania typu `as HTMLImageElement`.

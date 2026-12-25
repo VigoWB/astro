@@ -1646,7 +1646,14 @@ export async function usunZdjecie(db, nazwaPliku, { pobierzKlienta, zapytaj, usu
     );
   }
   db.prepare('DELETE FROM zdjecia WHERE id = ?').run(wiersz.id);
-  await eksportujJson(db);
+  // Pliki zniknęły już z R2, więc sam komunikat o nietkniętym galeria.json brzmiałby, jakby nic się nie stało.
+  try {
+    await eksportujJson(db);
+  } catch (err) {
+    throw new Error(
+      `${err.message}\n   Plików tego zdjęcia nie ma już w R2, a zdjęcie wciąż jest w galeria.json (build strony się nie uda). Uruchom to samo polecenie jeszcze raz.`
+    );
+  }
 
   console.log(`   ✅ Usunięto "${wiersz.nazwa_pliku}" — z R2, bazy i ${JSON_PATH}.`);
   console.log(`   Pliki w ${IMAGES_DIR}/ (jeśli je masz) zostają — usuń je albo przenieś, bo zwykłe "npm run sync-images" dodałoby zdjęcie z powrotem.\n`);

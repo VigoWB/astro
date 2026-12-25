@@ -1465,14 +1465,16 @@ describe("Skrypt korzysta z modułu poprawnie", () => {
 		}
 	});
 
-	// Bez importów moduł nie ma czym sięgnąć po pliki ani sieć — tryby --usun i --podmien dostają to w parametrze.
-	// Komentarze wycinamy, bo typy w JSDoc piszemy jako import('…').
+	// Tryby --usun i --podmien dostają R2 i pliki w parametrze, więc moduł nie sięga po nie sam: nie ma importów ani
+	// wywołań, które działają bez importu (fetch, process.getBuiltinModule). Komentarze wycinamy, bo typy w JSDoc
+	// piszemy jako import('…').
 	test("moduł nie ma importów, readline ani process.exit", () => {
 		expect(tekstModulu).not.toContain("readline");
 		expect(tekstModulu).not.toContain("process.exit");
 		const kodModulu = tekstModulu.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 		expect(kodModulu).not.toMatch(/\bimport\b/);
 		expect(kodModulu).not.toMatch(/\brequire\s*\(/);
+		expect(kodModulu).not.toMatch(/\bfetch\b|\bgetBuiltinModule\b/);
 	});
 
 	// Do R2 pod zdjecia/ może iść tylko bufor z plikiDoWgrania() — czysty i sprawdzony z oryginałem.

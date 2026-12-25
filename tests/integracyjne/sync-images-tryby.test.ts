@@ -208,6 +208,19 @@ describe("--usun", () => {
 		expect(listaZBazy(db)).toEqual(LISTA);
 	});
 
+	// Pliki są już skasowane, a zdjęcie zostało w galeria.json — komunikat musi powiedzieć, co z tym zrobić.
+	test("nieudany zapis galeria.json po skasowaniu z R2: ten sam powód z radą, bez „Usunięto”", async () => {
+		const { db, dziennik, atrapy } = srodowisko({ odpowiedz: A.nazwaPliku });
+		const zapis = "nie udało się zapisać src/data/galeria.json (EPERM) — poprzednia wersja pliku została nietknięta.";
+		await expect(usunZdjecie(db, A.nazwaPliku, { ...atrapy, eksportujJson: poChwiliBlad(new Error(zapis)) })).rejects.toThrow(
+			new Error(
+				`${zapis}\n   Plików tego zdjęcia nie ma już w R2, a zdjęcie wciąż jest w galeria.json (build strony się nie uda). Uruchom to samo polecenie jeszcze raz.`
+			)
+		);
+		expect(dziennik.filter((w) => w[0] === "R2 kasuje").map((w) => w[1])).toEqual(KLUCZE);
+		expect(JSON.stringify(dziennik)).not.toContain("Usunięto");
+	});
+
 	test("klucz spoza zdjecia/: błąd przed pytaniem", async () => {
 		const { db, dziennik, atrapy } = srodowisko({ lista: [{ ...B, klucz: "znak/DSC_0002.jpg" }] });
 		await expect(usunZdjecie(db, "DSC_0002.jpg", atrapy)).rejects.toThrow("nieoczekiwany klucz R2");
@@ -297,6 +310,17 @@ describe("--podmien", () => {
 		]);
 		expect(listaZBazy(db)[2]).toEqual({ ...PODMIENIONE_A, kluczPrzed: staryKlucz });
 		expect(nazwaPrzed(A.nazwaPliku)).toBe("wrzesień_26_PRZED_DSC7062.jpg");
+	});
+
+	// Plik „przed” w images/ bywa zapisany inaczej, niż wynikałoby z nazwy „po” — ma się znaleźć, a klucz zostaje z galerii.
+	test.each([
+		["pod dawną nazwą", "wrzesień_26_EDYCJA_przed_DSC7062.jpg"],
+		["w NFD i z .JPG", "wrzesień_26_PRZED_DSC7062.JPG".normalize("NFD")],
+	])("„przed” na dysku %s: ścieżka w pisowni z dysku, klucz z galerii", async (_, plik) => {
+		const { db, dziennik, atrapy, nazwaPrzed } = srodowisko({ folder: [A.nazwaPliku, plik] });
+		await expect(podmienPlik(db, A.nazwaPliku, atrapy)).resolves.toBe(0);
+		expect(dziennik).toContainEqual(["przygotuj", `images/${plik}`, KLUCZE[2], "przed"]);
+		expect(nazwaPrzed(A.nazwaPliku)).toBe(plik);
 	});
 
 	test.each(["tak", "TAK"])("odpowiedź %j wgrywa", async (odpowiedz) => {
